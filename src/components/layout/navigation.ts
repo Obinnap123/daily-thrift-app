@@ -10,6 +10,7 @@ export const APP_NAVIGATION: Record<NavigationRole, AppNavigationItem[]> = {
   SUPER_ADMIN: [
     { href: "/super-admin", label: "Overview", icon: "home" },
     { href: "/super-admin/activity", label: "Admin activity", icon: "audit" },
+    { href: "/super-admin/loans", label: "Loans", icon: "money" },
     { href: "/super-admin/admin", label: "Admin account", icon: "people" },
   ],
   ADMIN: [
@@ -18,6 +19,7 @@ export const APP_NAVIGATION: Record<NavigationRole, AppNavigationItem[]> = {
     { href: "/admin/customers", label: "Customers", icon: "customer" },
     { href: "/admin/tracking", label: "Tracking", icon: "tracking" },
     { href: "/admin/payouts", label: "Payouts", icon: "money" },
+    { href: "/admin/loans", label: "Loans", icon: "money" },
     { href: "/admin/payment-reports", label: "Payment reports", icon: "report" },
     { href: "/admin/corrections", label: "Payment corrections", icon: "audit" },
     { href: "/admin/reconciliations", label: "Reconciliations", icon: "check" },
@@ -29,6 +31,7 @@ export const APP_NAVIGATION: Record<NavigationRole, AppNavigationItem[]> = {
     { href: "/agent", label: "Overview", icon: "home" },
     { href: "/agent/tracking", label: "Tracking", icon: "tracking" },
     { href: "/agent/payouts", label: "Payouts", icon: "money" },
+    { href: "/agent/loans", label: "Loans", icon: "money" },
     { href: "/agent/collections", label: "Today's collections", icon: "customer" },
     { href: "/agent/corrections", label: "Payment corrections", icon: "audit" },
     { href: "/agent/reconciliation", label: "End-of-day report", icon: "check" },

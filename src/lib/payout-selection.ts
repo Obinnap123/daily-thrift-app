@@ -16,6 +16,12 @@ export interface PriorPayoutMonthLike {
   commissionAmount: unknown;
 }
 
+export interface PriorSavingsApplicationMonthLike {
+  monthStart: Date;
+  amount: unknown;
+  creditAmount: unknown;
+}
+
 export interface PayoutMonthOption {
   key: string;
   monthStart: Date;
@@ -44,6 +50,7 @@ export function buildPayoutMonthOptions(input: {
   creditBalance: unknown;
   nextCoverageDate: Date | null;
   priorPayoutMonths?: PriorPayoutMonthLike[];
+  priorSavingsApplicationMonths?: PriorSavingsApplicationMonthLike[];
 }): PayoutMonthOption[] {
   const rateByMonth = new Map(
     input.rates.map((rate) => [calendarMonthKey(rate.monthStart), Number(rate.dailyAmount)]),
@@ -99,6 +106,13 @@ export function buildPayoutMonthOptions(input: {
     // Only the remainder was settled from funded calendar cells.
     month.settledGross += Number(previous.grossSavings) - Number(previous.creditAmount);
     month.commissionCharged ||= Number(previous.commissionAmount) > 0;
+  }
+
+
+  for (const previous of input.priorSavingsApplicationMonths ?? []) {
+    const month = grouped.get(calendarMonthKey(previous.monthStart));
+    if (!month) continue;
+    month.settledGross += Number(previous.amount) - Number(previous.creditAmount);
   }
 
   for (const month of grouped.values()) {

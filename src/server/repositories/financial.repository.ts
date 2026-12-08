@@ -4,7 +4,7 @@ import { calculateAvailableBalance } from "@/lib/financial-metrics";
 
 export async function getFinancialOverview() {
   const businessDate = today();
-  const [summary, paidToday] = await Promise.all([
+  const [summary, paidToday, savings, loanSavings] = await Promise.all([
     prisma.businessFinancialSummary.findUniqueOrThrow({
       where: { id: "default" },
     }),
@@ -12,22 +12,22 @@ export async function getFinancialOverview() {
       where: { payoutDate: businessDate },
       _sum: { customerAmount: true },
     }),
+    prisma.contribution.aggregate({ where: { status: "COLLECTED" }, _sum: { savingsAmount: true } }),
+    prisma.loanSavingsApplication.aggregate({ _sum: { amount: true } }),
   ]);
 
   const lifetimeCollections = Number(summary.lifetimeCollections);
   const grossSavingsClosedByPayouts = Number(summary.grossSavingsClosed);
   const paidOutToCustomersAllTime = Number(summary.paidOutToCustomers);
+  const availableSavings = calculateAvailableBalance(
+    Number(savings._sum.savingsAmount ?? 0),
+    grossSavingsClosedByPayouts + Number(loanSavings._sum.amount ?? 0),
+  );
 
   return {
     lifetimeCollections,
-    availableBalance: calculateAvailableBalance(
-      lifetimeCollections,
-      grossSavingsClosedByPayouts,
-    ),
-    activeSavings: calculateAvailableBalance(
-      lifetimeCollections,
-      grossSavingsClosedByPayouts,
-    ),
+    availableBalance: availableSavings,
+    activeSavings: availableSavings,
     paidOutToday: Number(paidToday._sum.customerAmount ?? 0),
     paidOutToCustomersAllTime,
     commissionEarned: Number(summary.commissionEarned),
@@ -40,11 +40,12 @@ export async function getAgentFinancialOverview(agentId: string) {
   const [row] = await prisma.$queryRaw<Array<{
     lifetimeCollections: unknown;
     grossClosed: unknown;
+    savingsAppliedToLoans: unknown;
     paidOutToday: unknown;
   }>>`
     SELECT
       COALESCE((
-        SELECT SUM(c.amount)
+        SELECT SUM(c."savingsAmount")
         FROM contributions c
         JOIN customer_profiles cp ON cp.id = c."customerProfileId"
         WHERE cp."assignedAgentId" = ${agentId} AND c.status = 'COLLECTED'
@@ -56,6 +57,13 @@ export async function getAgentFinancialOverview(agentId: string) {
         WHERE cp."assignedAgentId" = ${agentId}
       ), 0) AS "grossClosed",
       COALESCE((
+        SELECT SUM(lsa.amount)
+        FROM loan_savings_applications lsa
+        JOIN loans l ON l.id = lsa."loanId"
+        JOIN customer_profiles cp ON cp.id = l."customerProfileId"
+        WHERE cp."assignedAgentId" = ${agentId}
+      ), 0) AS "savingsAppliedToLoans",
+      COALESCE((
         SELECT SUM(p."customerAmount")
         FROM payouts p
         WHERE p."approvedById" = ${agentId} AND p."payoutDate" = ${businessDate}
@@ -65,7 +73,7 @@ export async function getAgentFinancialOverview(agentId: string) {
   return {
     customersSavingsBalance: calculateAvailableBalance(
       Number(row?.lifetimeCollections ?? 0),
-      Number(row?.grossClosed ?? 0),
+      Number(row?.grossClosed ?? 0) + Number(row?.savingsAppliedToLoans ?? 0),
     ),
     paidOutToday: Number(row?.paidOutToday ?? 0),
   };

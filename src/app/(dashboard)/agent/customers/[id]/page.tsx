@@ -24,6 +24,8 @@ import { Badge } from "@/components/ui/Badge";
 import { CustomerTrackingPanel } from "@/components/dashboard/CustomerTrackingPanel";
 import { format } from "date-fns";
 import Link from "next/link";
+import { getLoanEligibility } from "@/server/services/loan.service";
+import { CustomerLoanPanel } from "@/components/loans/CustomerLoanPanel";
 
 const AGENT_NAV_LINKS = [
   { href: "/agent", label: "Overview" },
@@ -44,9 +46,10 @@ export default async function AgentCustomerDetailPage({
     notFound();
   }
 
-  const [planWithProgress, passbookRows] = await Promise.all([
+  const [planWithProgress, passbookRows, loanEligibility] = await Promise.all([
     getActivePlanWithProgress(customer.id),
     listContributionsForCustomer(customer.id),
+    getLoanEligibility(customer.id),
   ]);
 
   return (
@@ -80,6 +83,28 @@ export default async function AgentCustomerDetailPage({
             <Row label="Customer No." value={customer.customerNumber} />
             <Row label="Registered" value={format(customer.createdAt, "dd MMM yyyy")} />
           </dl>
+        </Card>
+
+        <Card>
+          <CustomerLoanPanel
+            customerProfileId={customer.id}
+            isAdmin={false}
+            eligible={loanEligibility.eligible}
+            lifetimeContributions={loanEligibility.lifetimeContributions}
+            minimumContributions={loanEligibility.minimumContributions}
+            availableSavings={loanEligibility.availableSavings}
+            openLoan={loanEligibility.openLoan ? {
+              id: loanEligibility.openLoan.id,
+              status: loanEligibility.openLoan.status as "REQUESTED" | "ACTIVE",
+              requestedAmount: Number(loanEligibility.openLoan.requestedAmount),
+              principalOutstanding: Number(loanEligibility.openLoan.principalOutstanding),
+              penaltyOutstanding: loanEligibility.openLoan.projectedPenaltyOutstanding,
+              savingsApplied: Number(loanEligibility.openLoan.savingsApplied),
+              dailyRepaymentAmount: loanEligibility.openLoan.dailyRepaymentAmount ? Number(loanEligibility.openLoan.dailyRepaymentAmount) : null,
+              fundedDates: loanEligibility.openLoan.repaymentAllocations.map((row) => row.coverageDate.toISOString().slice(0, 10)),
+              penaltyDates: loanEligibility.openLoan.projectedPenaltyDates.map((date) => date.toISOString().slice(0, 10)),
+            } : null}
+          />
         </Card>
 
         <CustomerTrackingPanel

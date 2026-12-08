@@ -28,6 +28,8 @@ import { listMissingPaymentReportsForCustomer } from "@/server/repositories/miss
 import { MissingPaymentReportButton } from "@/components/forms/MissingPaymentReportButton";
 import { dateKey, today } from "@/lib/date";
 import { resolveCustomerSupportContacts } from "@/lib/customer-support-contact";
+import { LoanStatusSummary } from "@/components/loans/LoanStatusSummary";
+import { getOpenLoanSnapshot } from "@/server/services/loan.service";
 
 const REPORT_STATUS_TONE = { OPEN: "amber", RESOLVED: "green", DISMISSED: "gray" } as const;
 
@@ -42,11 +44,12 @@ export default async function CustomerDashboardPage() {
     notFound();
   }
 
-  const [planWithProgress, payoutHistory, settings, paymentReports] = await Promise.all([
+  const [planWithProgress, payoutHistory, settings, paymentReports, openLoan] = await Promise.all([
     getActivePlanWithProgress(profile.id),
     listPayoutsForCustomer(profile.id),
     getBusinessSettings(),
     listMissingPaymentReportsForCustomer(profile.id),
+    getOpenLoanSnapshot(profile.id),
   ]);
   const { callNumber, whatsappNumber } = resolveCustomerSupportContacts(settings);
 
@@ -157,6 +160,22 @@ export default async function CustomerDashboardPage() {
             </p>
           )}
         </Card>
+
+        {openLoan && (
+          <Card>
+            <LoanStatusSummary loan={{
+              id: openLoan.id,
+              status: openLoan.status as "REQUESTED" | "ACTIVE",
+              requestedAmount: Number(openLoan.requestedAmount),
+              principalOutstanding: Number(openLoan.principalOutstanding),
+              penaltyOutstanding: openLoan.projectedPenaltyOutstanding,
+              savingsApplied: Number(openLoan.savingsApplied),
+              dailyRepaymentAmount: openLoan.dailyRepaymentAmount ? Number(openLoan.dailyRepaymentAmount) : null,
+              fundedDates: openLoan.repaymentAllocations.map((row) => row.coverageDate.toISOString().slice(0, 10)),
+              penaltyDates: openLoan.projectedPenaltyDates.map((date) => date.toISOString().slice(0, 10)),
+            }} />
+          </Card>
+        )}
 
         <section>
           <h2 className="mb-3 text-lg font-semibold text-gray-900">My 31-Day Tracking Sheets</h2>

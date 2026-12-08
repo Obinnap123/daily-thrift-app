@@ -27,18 +27,23 @@ async function checkCorrectionSafety(
   contribution: { contributionPlanId: string; amount: unknown; allocations: { coverageDate: Date; amount: unknown; payoutMonthId: string | null }[] },
 ) {
   const planId = contribution.contributionPlanId;
-  const [payoutCount, settledMonths, orphanCount] = await Promise.all([
+  const [payoutCount, payoutMonths, loanSavingsMonths, orphanCount] = await Promise.all([
     tx.payout.count({ where: { contributionPlanId: planId } }),
     tx.payoutMonth.findMany({
       where: { payout: { contributionPlanId: planId } },
       select: { monthStart: true, creditAmount: true },
     }),
+    tx.loanSavingsApplicationMonth.findMany({
+      where: { application: { contributionPlanId: planId } },
+      select: { monthStart: true, creditAmount: true },
+    }),
     tx.contributionAllocation.count({ where: { contributionPlanId: planId, contributionId: null } }),
   ]);
+  const settledMonths = [...payoutMonths, ...loanSavingsMonths];
   return assessContributionCorrection({
     amount: contribution.amount,
     allocations: contribution.allocations,
-    payoutCount,
+    payoutCount: payoutCount + loanSavingsMonths.length,
     settledMonths,
     hasOrphanAllocations: orphanCount > 0,
   });
@@ -65,10 +70,14 @@ export async function requestContributionCorrection(
       include: {
         customerProfile: { select: { assignedAgentId: true } },
         allocations: { select: { payoutMonthId: true, coverageDate: true, amount: true } },
+        loanRepayment: { select: { id: true } },
       },
     });
     if (!contribution || contribution.status !== "COLLECTED") {
       return { success: false as const, error: "Payment record not found." };
+    }
+    if (contribution.loanRepayment) {
+      return { success: false as const, error: "This payment serviced a loan. Use a dedicated loan adjustment so the repayment ledger and savings split remain correct." };
     }
     if (contribution.collectedById !== agentId || contribution.customerProfile.assignedAgentId !== agentId) {
       return { success: false as const, error: "You can only request corrections for payments you recorded for your assigned customers." };
@@ -216,7 +225,7 @@ async function rebuildUnpaidAllocations(
   });
   const unprotectedContributionTotal = contributions
     .filter((contribution) => !protectedContributionIds.has(contribution.id))
-    .reduce((sum, contribution) => sum + Number(contribution.amount ?? 0), 0);
+    .reduce((sum, contribution) => sum + Number(contribution.savingsAmount ?? 0), 0);
   // Any positive opening credit belongs to protected historical money whose
   // allocations cannot be rewritten. Keeping it here prevents an unrelated
   // correction from silently losing that residual balance.
@@ -290,11 +299,15 @@ export async function applyContributionCorrection(
           include: {
             customerProfile: { select: { assignedAgentId: true } },
             allocations: { select: { payoutMonthId: true, coverageDate: true, amount: true } },
+            loanRepayment: { select: { id: true } },
           },
         },
       },
     });
     if (!request) return { success: false as const, error: "Correction request not found." };
+    if (request.contribution.loanRepayment) {
+      return { success: false as const, error: "This payment serviced a loan and cannot use the savings-only correction flow." };
+    }
     if (request.requestedById !== agentId || request.contribution.customerProfile.assignedAgentId !== agentId) {
       return { success: false as const, error: "You are not allowed to edit this payment." };
     }
@@ -334,6 +347,7 @@ export async function applyContributionCorrection(
       where: { id: request.contributionId },
       data: {
         amount: parsed.data.correctedAmount,
+        savingsAmount: parsed.data.correctedAmount,
         paymentMethod: parsed.data.correctedPaymentMethod,
         note: parsed.data.correctedNote || null,
       },

@@ -93,13 +93,17 @@ export async function listPlansReadyForPayout(options?: {
     },
     include: {
       customerProfile: {
-        include: { user: { select: { id: true, name: true, phone: true } } },
+        include: {
+          user: { select: { id: true, name: true, phone: true } },
+          loans: { where: { status: "ACTIVE" }, select: { id: true } },
+        },
       },
       allocations: {
         orderBy: { coverageDate: "asc" },
         select: { id: true, coverageDate: true, amount: true },
       },
       payouts: { select: { months: { select: { monthStart: true, grossSavings: true, creditAmount: true, commissionAmount: true } } } },
+      loanSavingsApplications: { select: { months: { select: { monthStart: true, amount: true, creditAmount: true } } } },
       monthlyRates: { orderBy: { monthStart: "asc" } },
     },
     orderBy: { updatedAt: "asc" },
@@ -115,9 +119,11 @@ export async function listPlansReadyForPayout(options?: {
         creditBalance: plan.creditBalance,
         nextCoverageDate: plan.nextCoverageDate,
         priorPayoutMonths: plan.payouts.flatMap((payout) => payout.months),
+        priorSavingsApplicationMonths: plan.loanSavingsApplications.flatMap((application) => application.months),
       }),
       commissionDays: settings.commissionDays,
     }))
-    .filter((plan) => plan.allocations.length >= settings.minimumPayoutSlots
+    .filter((plan) => plan.customerProfile.loans.length === 0
+      && plan.allocations.length >= settings.minimumPayoutSlots
       && plan.payoutMonths.some((month) => month.grossSavings > (month.commissionCharged ? 0 : month.dailyAmount * settings.commissionDays)));
 }

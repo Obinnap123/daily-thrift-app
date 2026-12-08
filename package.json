@@ -3,10 +3,10 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
-    "dev": "node api.js && next dev",
-    "build": "node api.js && next build",
+    "dev": "next dev",
+    "build": "next build",
     "postinstall": "prisma generate",
-    "start": "node api.js && next start",
+    "start": "next start",
     "lint": "eslint",
     "test:unit": "tsx --conditions=react-server --test tests/unit.test.ts tests/super-admin.test.ts",
     "db:generate": "prisma generate",
@@ -14,6 +14,7 @@
     "db:migrate:deploy": "prisma migrate deploy",
     "db:preflight:hardening": "tsx scripts/preflight-super-admin-hardening.ts",
     "db:verify:hardening": "tsx scripts/verify-super-admin-hardening.ts",
+    "db:verify:loans": "tsx scripts/verify-loan-invariants.ts",
     "db:seed": "tsx prisma/seed.ts",
     "db:promote-seeded-admin": "tsx prisma/promote-seeded-admin.ts",
     "db:studio": "prisma studio"

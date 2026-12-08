@@ -70,6 +70,7 @@ export async function findContributionByReceiptNumber(receiptNumber: string) {
       collectedBy: { select: { id: true, name: true } },
       overriddenBy: { select: { id: true, name: true } },
       contributionPlan: { select: { id: true, dailyAmount: true } },
+      loanRepayment: { select: { principalAmount: true, penaltyAmount: true, principalRemaining: true, penaltyRemaining: true } },
     },
   });
 }

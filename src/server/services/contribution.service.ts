@@ -46,6 +46,8 @@ import {
   type AuditActorContext,
 } from "@/server/services/audit.service";
 import { calendarMonthKey, calendarMonthStart } from "@/lib/payout-selection";
+import { allocateLoanRepaymentDays, splitPaymentForLoan } from "@/lib/loan-accounting";
+import { syncLoanPenalties } from "@/server/services/loan.service";
 
 type PlanForAllocation = {
   id: string;
@@ -183,6 +185,76 @@ async function allocateCollectedAmount(
   return { fullSlots: rows.length, creditBalance: available };
 }
 
+async function allocateActiveLoanPayment(
+  tx: Prisma.TransactionClient,
+  customerProfileId: string,
+  contributionId: string,
+  amount: number,
+  collectionDate: Date,
+) {
+  const loan = await tx.loan.findFirst({
+    where: { customerProfileId, status: "ACTIVE" },
+    orderBy: { approvedAt: "desc" },
+  });
+  if (!loan) {
+    return {
+      savingsAmount: amount,
+      loanRepaymentAmount: 0,
+      principalRemaining: 0,
+      penaltyRemaining: 0,
+      loanId: null as string | null,
+    };
+  }
+
+  const penaltyOutstanding = await syncLoanPenalties(tx, loan, collectionDate);
+  const split = splitPaymentForLoan({
+    paymentAmount: amount,
+    principalOutstanding: Number(loan.principalOutstanding),
+    penaltyOutstanding,
+  });
+  const repayment = await tx.loanRepayment.create({
+    data: {
+      loanId: loan.id,
+      contributionId,
+      amount: split.loanRepaymentAmount,
+      principalAmount: split.principalAmount,
+      penaltyAmount: split.penaltyAmount,
+      principalRemaining: split.principalRemaining,
+      penaltyRemaining: split.penaltyRemaining,
+    },
+  });
+
+  const allocation = allocateLoanRepaymentDays({
+    creditBalance: Number(loan.repaymentCreditBalance),
+    principalPayment: split.principalAmount,
+    dailyRepaymentAmount: Number(loan.dailyRepaymentAmount),
+  });
+  const firstCoverageDate = loan.nextCoverageDate ?? loan.repaymentStartDate ?? collectionDate;
+  if (allocation.fundedDays > 0) {
+    await tx.loanRepaymentAllocation.createMany({
+      data: Array.from({ length: allocation.fundedDays }, (_, index) => ({
+        loanId: loan.id,
+        loanRepaymentId: repayment.id,
+        coverageDate: addDaysToDate(firstCoverageDate, index),
+        amount: loan.dailyRepaymentAmount!,
+      })),
+    });
+  }
+  const paidOff = split.principalRemaining <= 0 && split.penaltyRemaining <= 0;
+  await tx.loan.update({
+    where: { id: loan.id },
+    data: {
+      principalOutstanding: split.principalRemaining,
+      penaltyOutstanding: split.penaltyRemaining,
+      repaymentCreditBalance: paidOff ? 0 : allocation.creditBalance,
+      nextCoverageDate: addDaysToDate(firstCoverageDate, allocation.fundedDays),
+      status: paidOff ? "PAID_OFF" : "ACTIVE",
+      paidOffAt: paidOff ? new Date() : null,
+    },
+  });
+  return { ...split, loanId: loan.id };
+}
+
 export async function recordContribution(
   input: RecordContributionInput,
   collectedById: string,
@@ -268,12 +340,21 @@ export async function recordContribution(
           collectionDate,
           status,
           amount: status === "COLLECTED" ? amount : null,
+          savingsAmount: status === "COLLECTED" ? amount : 0,
+          loanRepaymentAmount: 0,
           note: note || null,
           receiptNumber,
         },
       });
       if (status === "COLLECTED") {
-        await allocateCollectedAmount(tx, plan, created.id, Number(amount), monthlyDailyAmount);
+        const split = await allocateActiveLoanPayment(tx, customerProfileId, created.id, Number(amount), collectionDate);
+        await tx.contribution.update({
+          where: { id: created.id },
+          data: { savingsAmount: split.savingsAmount, loanRepaymentAmount: split.loanRepaymentAmount },
+        });
+        if (split.savingsAmount > 0) {
+          await allocateCollectedAmount(tx, plan, created.id, split.savingsAmount, monthlyDailyAmount);
+        }
       }
       await createAuditLog(tx, {
         actorId: audit.actorId,
@@ -383,20 +464,29 @@ export async function recordQuickPay(
           collectionDate,
           status: "COLLECTED",
           amount,
+          savingsAmount: amount,
+          loanRepaymentAmount: 0,
           note: note || null,
           paymentMethod,
           receiptNumber,
           clientRequestId,
         },
       });
-      const allocation = await allocateCollectedAmount(
-        tx,
-        plan,
-        created.id,
-        amount,
-        monthlyDailyAmount,
-        monthlyRates,
-      );
+      const paymentSplit = await allocateActiveLoanPayment(tx, customerProfileId, created.id, amount, collectionDate);
+      await tx.contribution.update({
+        where: { id: created.id },
+        data: { savingsAmount: paymentSplit.savingsAmount, loanRepaymentAmount: paymentSplit.loanRepaymentAmount },
+      });
+      const allocation = paymentSplit.savingsAmount > 0
+        ? await allocateCollectedAmount(
+            tx,
+            plan,
+            created.id,
+            paymentSplit.savingsAmount,
+            monthlyDailyAmount,
+            monthlyRates,
+          )
+        : null;
       await createAuditLog(tx, {
         actorId: audit.actorId,
         actorRole: audit.actorRole,
@@ -412,9 +502,11 @@ export async function recordQuickPay(
           paymentMethod,
           collectionDate: collectionDate.toISOString().slice(0, 10),
           additionalPaymentOnDate: paymentsToday > 0,
+          loanRepaymentAmount: paymentSplit.loanRepaymentAmount,
+          savingsAmount: paymentSplit.savingsAmount,
         },
       }, audit);
-      return { success: true as const, contribution: created, allocation, replayed: false as const };
+      return { success: true as const, contribution: created, allocation, paymentSplit, replayed: false as const };
     });
     if (!result.success) return fail(result.error);
 
@@ -423,6 +515,8 @@ export async function recordQuickPay(
       receiptNumber: result.contribution.receiptNumber!,
       slotsFunded: result.allocation?.fullSlots ?? 0,
       creditBalance: result.allocation?.creditBalance ?? 0,
+      loanRepaymentAmount: result.replayed ? Number(result.contribution.loanRepaymentAmount) : result.paymentSplit.loanRepaymentAmount,
+      savingsAmount: result.replayed ? Number(result.contribution.savingsAmount) : result.paymentSplit.savingsAmount,
     });
   } catch (error) {
     if (error instanceof MonthlyRateConflictError || error instanceof MonthlyRateRequiredError) return fail(error.message);

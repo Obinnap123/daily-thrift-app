@@ -15,6 +15,8 @@ interface ContributionReceiptCardProps {
   contribution: {
     receiptNumber: string | null;
     amount: unknown;
+    savingsAmount: unknown;
+    loanRepaymentAmount: unknown;
     paymentMethod: "CASH" | "BANK_TRANSFER";
     collectionDate: Date;
     note: string | null;
@@ -23,6 +25,12 @@ interface ContributionReceiptCardProps {
     customerProfile: { customerCode: string; user: { name: string } };
     collectedBy: { name: string };
     overriddenBy: { name: string } | null;
+    loanRepayment: {
+      principalAmount: unknown;
+      penaltyAmount: unknown;
+      principalRemaining: unknown;
+      penaltyRemaining: unknown;
+    } | null;
   };
 }
 
@@ -51,6 +59,14 @@ export function ContributionReceiptCard({
           <Row label="Customer" value={contribution.customerProfile.user.name} />
           <Row label="Customer Code" value={contribution.customerProfile.customerCode} mono />
           <Row label="Amount Paid" value={`₦${Number(contribution.amount ?? 0).toLocaleString()}`} />
+          {Number(contribution.loanRepaymentAmount) > 0 && (
+            <>
+              <Row label="Applied to Loan Principal" value={`₦${Number(contribution.loanRepayment?.principalAmount ?? 0).toLocaleString()}`} />
+              <Row label="Applied to Loan Penalties" value={`₦${Number(contribution.loanRepayment?.penaltyAmount ?? 0).toLocaleString()}`} />
+              <Row label="Added to Customer Savings" value={`₦${Number(contribution.savingsAmount).toLocaleString()}`} />
+              <Row label="Loan Balance Remaining" value={`₦${(Number(contribution.loanRepayment?.principalRemaining ?? 0) + Number(contribution.loanRepayment?.penaltyRemaining ?? 0)).toLocaleString()}`} />
+            </>
+          )}
           <Row
             label="Payment Method"
             value={contribution.paymentMethod === "CASH" ? "Cash" : "Bank Transfer"}
