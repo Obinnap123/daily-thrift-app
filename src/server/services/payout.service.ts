@@ -54,6 +54,14 @@ export async function recordPayout(
     const result = await runFinancialTransaction(async (tx) => {
       await lockCustomerFinancialState(tx, planIdentity.customerProfileId);
 
+      const activeLoan = await tx.loan.findFirst({
+        where: { customerProfileId: planIdentity.customerProfileId, status: "ACTIVE" },
+        select: { id: true },
+      });
+      if (activeLoan) {
+        return { success: false as const, error: "This customer has an outstanding loan. Clear the loan before recording a payout." };
+      }
+
       const previous = await tx.payout.findUnique({ where: { clientRequestId } });
       if (previous) {
         if (previous.contributionPlanId !== contributionPlanId || previous.approvedById !== processedById) {
@@ -70,7 +78,7 @@ export async function recordPayout(
           : "This savings period is not available for payout." };
       }
 
-      const [allocations, monthlyRates, priorPayoutMonths, settings] = await Promise.all([
+      const [allocations, monthlyRates, priorPayoutMonths, priorSavingsApplicationMonths, settings] = await Promise.all([
         tx.contributionAllocation.findMany({
           where: { contributionPlanId },
           orderBy: { coverageDate: "asc" },
@@ -80,6 +88,10 @@ export async function recordPayout(
         tx.payoutMonth.findMany({
           where: { payout: { contributionPlanId } },
           select: { monthStart: true, grossSavings: true, creditAmount: true, commissionAmount: true },
+        }),
+        tx.loanSavingsApplicationMonth.findMany({
+          where: { application: { contributionPlanId } },
+          select: { monthStart: true, amount: true, creditAmount: true },
         }),
         tx.businessSettings.upsert({
           where: { id: "default" },
@@ -95,6 +107,7 @@ export async function recordPayout(
         creditBalance: plan.creditBalance,
         nextCoverageDate: plan.nextCoverageDate,
         priorPayoutMonths,
+        priorSavingsApplicationMonths,
       });
       const selected = calculatePayout({ months: availableMonths, mode, requestedMonths, commissionDays: settings.commissionDays });
       if (mode === "PARTIAL" && selected.breakdown.length !== requestedMonths.length) {

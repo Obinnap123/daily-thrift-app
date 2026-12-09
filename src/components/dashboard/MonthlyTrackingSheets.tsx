@@ -9,7 +9,7 @@ export async function MonthlyTrackingSheets({ customerProfileId }: { customerPro
   const periods = await getTrackingData(customerProfileId);
   return (
     <div className="space-y-4">
-      {periods.map(({ plan, sheets, fullSlots, credit, monthlyRates, paidMonthKeys, partialMonthBalances }) => (
+      {periods.map(({ plan, sheets, fullSlots, credit, monthlyRates, paidMonthKeys, loanAppliedMonthKeys, partialMonthBalances }) => (
         <Card key={plan.id} className="overflow-hidden p-0">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line p-4 sm:p-5">
             <div>
@@ -24,7 +24,7 @@ export async function MonthlyTrackingSheets({ customerProfileId }: { customerPro
               <span><span className="font-semibold text-danger">!</span> Unfunded past day</span>
               <span><span className="font-semibold text-ink-muted">—</span> Pending or unavailable</span>
             </div>
-            {sheets.map((sheet) => <Sheet key={sheet.key} sheet={sheet} paidOut={paidMonthKeys.has(sheet.key)} partialBalance={partialMonthBalances.get(sheet.key)} />)}
+            {sheets.map((sheet) => <Sheet key={sheet.key} sheet={sheet} paidOut={paidMonthKeys.has(sheet.key)} appliedToLoan={loanAppliedMonthKeys.has(sheet.key)} partialBalance={partialMonthBalances.get(sheet.key)} />)}
           </div>
         </Card>
       ))}
@@ -53,12 +53,12 @@ function PeriodRate({ plan, monthlyRates, fullSlots, credit }: {
   );
 }
 
-function Sheet({ sheet, paidOut, partialBalance }: { sheet: TrackingSheet; paidOut: boolean; partialBalance?: number }) {
+function Sheet({ sheet, paidOut, appliedToLoan, partialBalance }: { sheet: TrackingSheet; paidOut: boolean; appliedToLoan: boolean; partialBalance?: number }) {
   return (
     <section aria-label={`${sheet.label} tracking sheet`}>
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
         <h4 className="text-sm font-semibold text-ink">{sheet.label}</h4>
-        <span className="text-xs font-medium text-ink-muted">{sheet.paid}/{sheet.eligible} · {paidOut ? "PAID OUT" : partialBalance !== undefined ? `PARTIALLY PAID · ₦${partialBalance.toLocaleString()} left` : sheet.status.replaceAll("_", " ")}</span>
+        <span className="text-xs font-medium text-ink-muted">{sheet.paid}/{sheet.eligible} · {paidOut ? "PAID OUT" : appliedToLoan ? "APPLIED TO LOAN" : partialBalance !== undefined ? `PARTIALLY SETTLED · ₦${partialBalance.toLocaleString()} left` : sheet.status.replaceAll("_", " ")}</span>
       </div>
       <div className="max-w-full overflow-x-auto pb-2" role="region" aria-label={`${sheet.label} daily cells`} tabIndex={0}>
         <div className="grid min-w-[992px] grid-cols-[repeat(31,minmax(28px,1fr))] gap-1">

@@ -38,6 +38,7 @@ import {
 } from "@/server/services/audit.service";
 import { quickPayRevalidationPaths } from "@/lib/contribution-revalidation";
 import { calendarMonthKey } from "@/lib/payout-selection";
+import { getOpenLoanSnapshot } from "@/server/services/loan.service";
 
 export async function searchQuickPayCustomersAction(query: string) {
   const user = await requireRole(["ADMIN", "AGENT"]);
@@ -137,19 +138,26 @@ export async function getCustomerPlanForQuickPayAction(customerProfileId: string
   const { error } = await assertCanManageCustomer(customerProfileId);
   if (error) return error;
 
-  const [plan, paymentsToday] = await Promise.all([
+  const [plan, paymentsToday, activeLoan] = await Promise.all([
     findActivePlanForCustomer(customerProfileId),
     prisma.contribution.count({
       where: { customerProfileId, collectionDate: today(), status: "COLLECTED" },
     }),
+    getOpenLoanSnapshot(customerProfileId),
   ]);
+  const loanInfo = activeLoan?.status === "ACTIVE" ? {
+    id: activeLoan.id,
+    principalOutstanding: Number(activeLoan.principalOutstanding),
+    penaltyOutstanding: activeLoan.projectedPenaltyOutstanding,
+    dailyRepaymentAmount: Number(activeLoan.dailyRepaymentAmount),
+  } : null;
   if (!plan) {
     const previous = await prisma.contributionPlan.findFirst({
       where: { customerProfileId },
       orderBy: { createdAt: "desc" },
     });
     if (!previous) {
-      return ok({ plan: null, paymentsToday, startsNewPeriod: false });
+      return ok({ plan: null, paymentsToday, startsNewPeriod: false, activeLoan: loanInfo });
     }
     return ok({
       plan: {
@@ -162,6 +170,7 @@ export async function getCustomerPlanForQuickPayAction(customerProfileId: string
       },
       paymentsToday,
       startsNewPeriod: true,
+      activeLoan: loanInfo,
     });
   }
 
@@ -201,6 +210,7 @@ export async function getCustomerPlanForQuickPayAction(customerProfileId: string
     },
     paymentsToday,
     startsNewPeriod: false,
+    activeLoan: loanInfo,
   });
 }
 

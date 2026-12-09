@@ -50,11 +50,11 @@ export interface PlanProgress {
  */
 export function computePlanProgress(
   plan: { durationDays: number; dailyAmount?: unknown },
-  contributions: { status: "COLLECTED" | "MISSED"; amount: unknown; collectionDate: Date }[]
+  contributions: { status: "COLLECTED" | "MISSED"; amount: unknown; savingsAmount?: unknown; collectionDate: Date }[]
 ): PlanProgress {
   const totalSaved = contributions
     .filter((c) => c.status === "COLLECTED")
-    .reduce((sum, c) => sum + Number(c.amount ?? 0), 0);
+    .reduce((sum, c) => sum + Number(c.savingsAmount ?? c.amount ?? 0), 0);
   const dailyAmount = Number(plan.dailyAmount ?? 1);
   const daysPaid = Math.floor(totalSaved / dailyAmount);
   const daysMissed = contributions.filter((c) => c.status === "MISSED").length;
@@ -150,6 +150,7 @@ export async function getActivePlanWithProgress(customerProfileId: string) {
       contributions: true,
       allocations: true,
       payouts: { select: { grossSavings: true } },
+      loanSavingsApplications: { select: { amount: true } },
       monthlyRates: { select: { monthStart: true, dailyAmount: true } },
     },
   });
@@ -160,8 +161,9 @@ export async function getActivePlanWithProgress(customerProfileId: string) {
   progress.daysPaid = plan.allocations.length;
   progress.totalSaved = plan.contributions
     .filter((contribution) => contribution.status === "COLLECTED")
-    .reduce((sum, contribution) => sum + Number(contribution.amount ?? 0), 0)
-    - plan.payouts.reduce((sum, payout) => sum + Number(payout.grossSavings), 0);
+    .reduce((sum, contribution) => sum + Number(contribution.savingsAmount ?? 0), 0)
+    - plan.payouts.reduce((sum, payout) => sum + Number(payout.grossSavings), 0)
+    - plan.loanSavingsApplications.reduce((sum, application) => sum + Number(application.amount), 0);
   const daysInCurrentSheet = progress.daysPaid % plan.durationDays;
   progress.daysRemaining = progress.daysPaid > 0 && daysInCurrentSheet === 0
     ? 0

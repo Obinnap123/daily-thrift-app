@@ -14,6 +14,7 @@
     "db:migrate:deploy": "prisma migrate deploy",
     "db:preflight:hardening": "tsx scripts/preflight-super-admin-hardening.ts",
     "db:verify:hardening": "tsx scripts/verify-super-admin-hardening.ts",
+    "db:verify:loans": "tsx scripts/verify-loan-invariants.ts",
     "db:seed": "tsx prisma/seed.ts",
     "db:promote-seeded-admin": "tsx prisma/promote-seeded-admin.ts",
     "db:studio": "prisma studio"

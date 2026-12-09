@@ -21,6 +21,8 @@ export interface PassbookRow {
   collectionDate: Date;
   status: "COLLECTED" | "MISSED";
   amount: unknown;
+  savingsAmount: unknown;
+  loanRepaymentAmount: unknown;
   paymentMethod: "CASH" | "BANK_TRANSFER";
   receiptNumber: string | null;
   isOverride: boolean;
@@ -74,9 +76,22 @@ export function PaymentHistoryTable({ rows, receiptBasePath, canRequestCorrectio
                     Override
                   </Badge>
                 )}
+                {Number(row.loanRepaymentAmount) > 0 && (
+                  <Badge tone="blue" className="ml-1.5">Loan repayment</Badge>
+                )}
               </td>
               <td className="px-4 py-3 text-gray-900">
-                {row.status === "COLLECTED" ? `₦${Number(row.amount ?? 0).toLocaleString()}` : "—"}
+                {row.status === "COLLECTED" ? (
+                  <div>
+                    <p>₦{Number(row.amount ?? 0).toLocaleString()}</p>
+                    {Number(row.loanRepaymentAmount) > 0 && (
+                      <p className="text-xs text-blue-700">
+                        Loan ₦{Number(row.loanRepaymentAmount).toLocaleString()}
+                        {Number(row.savingsAmount) > 0 ? ` · Savings ₦${Number(row.savingsAmount).toLocaleString()}` : ""}
+                      </p>
+                    )}
+                  </div>
+                ) : "—"}
               </td>
               <td className="px-4 py-3 text-gray-600">
                 {row.status === "COLLECTED"
@@ -90,7 +105,7 @@ export function PaymentHistoryTable({ rows, receiptBasePath, canRequestCorrectio
               <td className="px-4 py-3">
                 {row.receiptNumber ? (
                   <Link
-                    href={`${receiptBasePath}/${row.receiptNumber}`}
+                    href={`${receiptBasePath}/${encodeURIComponent(row.receiptNumber)}`}
                     className="font-medium text-emerald-700 hover:underline"
                   >
                     {row.receiptNumber}
@@ -101,7 +116,7 @@ export function PaymentHistoryTable({ rows, receiptBasePath, canRequestCorrectio
               </td>
               {canRequestCorrection && (
                 <td className="px-4 py-3">
-                  {row.status === "COLLECTED" ? (
+                  {row.status === "COLLECTED" && Number(row.loanRepaymentAmount) === 0 ? (
                     <RequestContributionCorrectionButton contributionId={row.id} />
                   ) : "—"}
                 </td>

@@ -57,6 +57,12 @@ interface PlanInfo {
   nextCoverageDate: string;
   creditBalance: number;
   monthlyRates: { month: string; dailyAmount: number; locked: boolean }[];
+  activeLoan: null | {
+    id: string;
+    principalOutstanding: number;
+    penaltyOutstanding: number;
+    dailyRepaymentAmount: number;
+  };
 }
 
 export function QuickPayModal({
@@ -133,9 +139,10 @@ export function QuickPayModal({
       nextCoverageDate: result.data.plan.nextCoverageDate,
       creditBalance: result.data.plan.creditBalance,
       monthlyRates: result.data.plan.monthlyRates,
+      activeLoan: result.data.activeLoan,
     });
     setPaymentsToday(result.data.paymentsToday);
-    setValue("amount", result.data.plan.dailyAmount);
+    setValue("amount", result.data.activeLoan?.dailyRepaymentAmount ?? result.data.plan.dailyAmount);
     setValue("monthlyDailyAmount", result.data.plan.dailyAmount);
   }
 
@@ -220,6 +227,10 @@ export function QuickPayModal({
   const currentMonthRate = planInfo?.monthlyRates.find((rate) => rate.month === currentMonth);
   const requiredAdditionalRates = (() => {
     if (!planInfo || enteredAmount <= 0 || enteredCurrentRate <= 0) return [];
+    const loanOutstanding = (planInfo.activeLoan?.principalOutstanding ?? 0)
+      + (planInfo.activeLoan?.penaltyOutstanding ?? 0);
+    const savingsPortion = Math.max(0, enteredAmount - loanOutstanding);
+    if (planInfo.activeLoan && savingsPortion <= 0) return [];
     const choices = [
       { month: currentMonth, dailyAmount: enteredCurrentRate },
       ...Object.entries(additionalRateChoices)
@@ -230,7 +241,7 @@ export function QuickPayModal({
     ];
     return previewRequiredMonthlyRates({
       nextCoverageDate: new Date(planInfo.nextCoverageDate),
-      availableAmount: planInfo.creditBalance + enteredAmount,
+      availableAmount: planInfo.creditBalance + (planInfo.activeLoan ? savingsPortion : enteredAmount),
       fallbackDailyAmount: enteredCurrentRate,
       knownRates: planInfo.monthlyRates,
       choices,
@@ -254,8 +265,7 @@ export function QuickPayModal({
             <p className="text-base font-semibold text-gray-900">Payment recorded successfully</p>
             <p className="mt-1 text-sm text-gray-500">
               Receipt <span className="font-mono font-medium text-gray-900">{successReceiptNumber}</span>
-              . The customer&apos;s savings balance, digital passbook, and collection summary have
-              all been updated.
+              . The customer&apos;s loan and savings ledgers were updated according to the payment split.
             </p>
           </div>
           <div className="flex w-full flex-col gap-2 sm:flex-row">
@@ -313,6 +323,21 @@ export function QuickPayModal({
             )}
             <p className="mt-2 text-xs text-ink-muted">
               Payments are allocated using the saved daily rate for each calendar month.
+            </p>
+          </div>
+        )}
+
+        {planInfo?.activeLoan && (
+          <div className="rounded-xl border border-blue-300 bg-blue-50 px-3 py-3 text-sm text-blue-950" role="status">
+            <p className="font-semibold">Loan repayment is active</p>
+            <p className="mt-1">
+              Outstanding: ₦{(planInfo.activeLoan.principalOutstanding + planInfo.activeLoan.penaltyOutstanding).toLocaleString()}
+              {planInfo.activeLoan.penaltyOutstanding > 0
+                ? ` (includes ₦${planInfo.activeLoan.penaltyOutstanding.toLocaleString()} penalties)`
+                : ""}.
+            </p>
+            <p className="mt-1 text-xs">
+              This payment services the loan first. Only money above the full outstanding balance becomes customer savings.
             </p>
           </div>
         )}
@@ -394,7 +419,11 @@ export function QuickPayModal({
         />
         {planInfo && enteredAmount > 0 && enteredCurrentRate > 0 && (
           <p className="-mt-2 text-xs text-ink-muted">
-            {enteredAmount < enteredCurrentRate
+            {planInfo.activeLoan
+              ? enteredAmount <= planInfo.activeLoan.principalOutstanding + planInfo.activeLoan.penaltyOutstanding
+                ? `This ₦${enteredAmount.toLocaleString()} payment will service the outstanding loan.`
+                : `₦${(planInfo.activeLoan.principalOutstanding + planInfo.activeLoan.penaltyOutstanding).toLocaleString()} clears the loan; the remaining ₦${(enteredAmount - planInfo.activeLoan.principalOutstanding - planInfo.activeLoan.penaltyOutstanding).toLocaleString()} goes to savings.`
+              : enteredAmount < enteredCurrentRate
               ? `₦${enteredAmount.toLocaleString()} will remain as credit toward the next funded day.`
               : enteredAmount === enteredCurrentRate
                 ? `₦${enteredAmount.toLocaleString()} funds one day at ₦${enteredCurrentRate.toLocaleString()}/day.`

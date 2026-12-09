@@ -14,7 +14,7 @@ test("Super Admin sessions are valid only while the account role and version mat
 });
 
 test("Super Admin navigation is separate from Admin and Agent destinations", () => {
-  assert.deepEqual(navigationForPath("/super-admin/admin").map((item) => item.href), ["/super-admin", "/super-admin/activity", "/super-admin/admin"]);
+  assert.deepEqual(navigationForPath("/super-admin/admin").map((item) => item.href), ["/super-admin", "/super-admin/activity", "/super-admin/loans", "/super-admin/admin"]);
   assert.equal(navigationForPath("/admin")[0].href, "/admin");
   assert.equal(navigationForPath("/agent")[0].href, "/agent");
 });
@@ -90,6 +90,101 @@ import {
   SETTLED_CORRECTION_MESSAGE,
   UNTRACEABLE_CORRECTION_MESSAGE,
 } from "../src/lib/contribution-correction-safety";
+import {
+  allocateLoanRepaymentDays,
+  splitPaymentForLoan,
+} from "../src/lib/loan-accounting";
+import { canAgentViewContributionReceipt } from "../src/lib/contribution-receipt-access";
+import {
+  buildLoanDecisionNotification,
+  buildLoanRequestAdminNotification,
+} from "../src/lib/loan-notifications";
+
+test("an assigned agent can view a customer's receipt even when Admin recorded the payment", () => {
+  assert.equal(canAgentViewContributionReceipt({
+    agentId: "agent-1",
+    collectedById: "admin-1",
+    assignedAgentId: "agent-1",
+  }), true);
+  assert.equal(canAgentViewContributionReceipt({
+    agentId: "agent-2",
+    collectedById: "admin-1",
+    assignedAgentId: "agent-1",
+  }), false);
+});
+
+test("loan workflow notifications link each role to its review screen", () => {
+  assert.deepEqual(buildLoanRequestAdminNotification({
+    customerName: "Kanu Nwafor",
+    customerCode: "DDT-000012",
+    amount: 30_000,
+    customerProfileId: "customer-1",
+  }), {
+    title: "Loan request awaiting review",
+    message: "Kanu Nwafor (DDT-000012) requested a ₦30,000 loan.",
+    href: "/admin/customers/customer-1",
+  });
+  assert.equal(buildLoanDecisionNotification({
+    decision: "REJECTED",
+    customerName: "Kanu Nwafor",
+    amount: 30_000,
+    loanId: "loan-1",
+  }).href, "/agent/loans/loan-1");
+});
+
+test("loan-first payment routing sends only the excess to savings", () => {
+  assert.deepEqual(splitPaymentForLoan({
+    paymentAmount: 17_000,
+    principalOutstanding: 15_000,
+    penaltyOutstanding: 0,
+  }), {
+    principalAmount: 15_000,
+    penaltyAmount: 0,
+    loanRepaymentAmount: 15_000,
+    savingsAmount: 2_000,
+    principalRemaining: 0,
+    penaltyRemaining: 0,
+  });
+});
+
+test("loan payments clear principal before separately displayed penalties", () => {
+  assert.deepEqual(splitPaymentForLoan({
+    paymentAmount: 1_100,
+    principalOutstanding: 10_000,
+    penaltyOutstanding: 200,
+  }), {
+    principalAmount: 1_100,
+    penaltyAmount: 0,
+    loanRepaymentAmount: 1_100,
+    savingsAmount: 0,
+    principalRemaining: 8_900,
+    penaltyRemaining: 200,
+  });
+});
+
+test("partial loan repayment remains credit until a full daily repayment is funded", () => {
+  assert.deepEqual(allocateLoanRepaymentDays({
+    creditBalance: 400,
+    principalPayment: 1_700,
+    dailyRepaymentAmount: 1_000,
+  }), { fundedDays: 2, creditBalance: 100 });
+});
+
+test("savings applied to a loan is removed once without double-subtracting credit", () => {
+  const months = buildPayoutMonthOptions({
+    allocations: [{ id: "allocation-1", coverageDate: new Date("2026-10-01T00:00:00Z"), amount: 1_000 }],
+    rates: [{ monthStart: new Date("2026-10-01T00:00:00Z"), dailyAmount: 1_000 }],
+    planDailyAmount: 1_000,
+    creditBalance: 300,
+    nextCoverageDate: new Date("2026-10-02T00:00:00Z"),
+    priorSavingsApplicationMonths: [{
+      monthStart: new Date("2026-10-01T00:00:00Z"),
+      amount: 1_200,
+      creditAmount: 200,
+    }],
+  });
+  assert.equal(months[0]?.grossSavings, 300);
+});
 
 test("the displayed daily rate follows the latest agreed month without rewriting the original plan rate", () => {
   const plan = {

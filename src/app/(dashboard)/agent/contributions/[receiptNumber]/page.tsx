@@ -1,16 +1,17 @@
 /**
  * Agent > Contribution (Quick Pay) Receipt (printable).
  * ----------------------------------------------------------------------------
- * Same content as the Admin version, but scoped: an Agent may only view a
- * receipt for a payment they themselves collected (collectedById), never
- * another agent's — re-verified here server-side, not just relying on
- * "you can't guess someone else's receipt number".
+ * Same content as the Admin version, but scoped: an Agent may view a receipt
+ * they collected or a receipt belonging to a customer currently assigned to
+ * them. The server verifies that relationship; guessing a receipt number is
+ * never enough to gain access.
  */
 import { notFound } from "next/navigation";
 import { requireRole } from "@/lib/session";
 import { findContributionByReceiptNumber } from "@/server/repositories/contribution.repository";
 import { DashboardHeader } from "@/components/layout/DashboardHeader";
 import { ContributionReceiptCard } from "@/components/receipts/ContributionReceiptCard";
+import { canAgentViewContributionReceipt } from "@/lib/contribution-receipt-access";
 
 export default async function AgentContributionReceiptPage({
   params,
@@ -21,7 +22,11 @@ export default async function AgentContributionReceiptPage({
   const { receiptNumber } = await params;
 
   const contribution = await findContributionByReceiptNumber(receiptNumber);
-  if (!contribution || contribution.collectedBy.id !== user.id) {
+  if (!contribution || !canAgentViewContributionReceipt({
+    agentId: user.id,
+    collectedById: contribution.collectedBy.id,
+    assignedAgentId: contribution.customerProfile.assignedAgentId,
+  })) {
     notFound();
   }
 

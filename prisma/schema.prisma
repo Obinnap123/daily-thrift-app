@@ -104,6 +104,13 @@ enum ContributionCorrectionStatus {
   EXPIRED
 }
 
+enum LoanStatus {
+  REQUESTED
+  ACTIVE
+  REJECTED
+  PAID_OFF
+}
+
 // ----------------------------------------------------------------------------
 // Models
 // ----------------------------------------------------------------------------
@@ -192,6 +199,9 @@ model User {
   staffEmailVerificationTokens     StaffEmailVerificationToken[]
   contributionCorrectionsRequested ContributionCorrectionRequest[] @relation("CorrectionRequestedBy")
   contributionCorrectionsReviewed  ContributionCorrectionRequest[] @relation("CorrectionReviewedBy")
+  loansRequested                   Loan[]                          @relation("LoanRequestedBy")
+  loansApproved                    Loan[]                          @relation("LoanApprovedBy")
+  loanSavingsApplicationsApplied  LoanSavingsApplication[]
 
   @@index([role])
   @@map("users")
@@ -269,6 +279,7 @@ model CustomerProfile {
   contributions           Contribution[]
   missingPaymentReports   MissingPaymentReport[]
   contributionCorrections ContributionCorrectionRequest[]
+  loans                   Loan[]
 
   @@index([assignedAgentId])
   @@map("customer_profiles")
@@ -362,6 +373,7 @@ model ContributionPlan {
 
   /// A period may now have several partial payouts. A FULL payout closes it.
   payouts Payout[]
+  loanSavingsApplications LoanSavingsApplication[]
 
   @@index([customerProfileId])
   @@index([status])
@@ -370,8 +382,9 @@ model ContributionPlan {
   @@map("contribution_plans")
 }
 
-/// One row per customer per calendar day — the atomic record of "did this
-/// customer pay today, or not". This single table is the foundation for
+/// One physical payment or missed-visit record. A customer may make several
+/// payments on one day; each collected row retains its own receipt. This
+/// table is the foundation for
 /// almost every dashboard/report in the system: Agent Collection Summary,
 /// End-of-Day Reconciliation's "expected cash", Customer Savings Progress,
 /// and all date-range totals in Reports are all just aggregates over this
@@ -400,11 +413,15 @@ model Contribution {
   status ContributionStatus
 
   /// The amount actually collected. Null when status = MISSED. When
-  /// COLLECTED, this is expected to equal the plan's dailyAmount at the time
-  /// of collection, but is stored explicitly (not just inferred from the
-  /// plan) so a historical record survives even if the plan's dailyAmount
-  /// were ever edited later.
+  /// COLLECTED, this is the physical cash/transfer received. It may cover
+  /// several days and, while a loan is active, is split between loan
+  /// repayment and savings by the two accounting columns below.
   amount Decimal? @db.Decimal(12, 2)
+
+  /// Accounting split for the physical amount above. Existing rows are
+  /// backfilled entirely to savings; loan-era payments may contain both.
+  savingsAmount       Decimal @default(0) @db.Decimal(12, 2)
+  loanRepaymentAmount Decimal @default(0) @db.Decimal(12, 2)
 
   /// Optional free-text note (e.g. "Customer traveling", "Partial cash on
   /// hand at visit").
@@ -444,6 +461,7 @@ model Contribution {
 
   allocations        ContributionAllocation[]
   correctionRequests ContributionCorrectionRequest[]
+  loanRepayment      LoanRepayment?
 
   /// A customer may make several genuine payments on one calendar day.
   /// This is a non-unique lookup index; each payment has its own receipt.
@@ -498,6 +516,144 @@ model ContributionMonthRate {
   @@unique([contributionPlanId, monthStart])
   @@index([monthStart])
   @@map("contribution_month_rates")
+}
+
+/// One interest-free customer loan. Agents may request one; an Admin is the
+/// only role that can activate or reject it. Historical rows are retained.
+model Loan {
+  id String @id @default(cuid())
+
+  customerProfileId String
+  customerProfile   CustomerProfile @relation(fields: [customerProfileId], references: [id], onDelete: Restrict)
+
+  status LoanStatus @default(REQUESTED)
+
+  requestedAmount       Decimal @db.Decimal(12, 2)
+  principalAmount       Decimal? @db.Decimal(12, 2)
+  principalOutstanding  Decimal @default(0) @db.Decimal(12, 2)
+  penaltyOutstanding    Decimal @default(0) @db.Decimal(12, 2)
+  savingsApplied        Decimal @default(0) @db.Decimal(12, 2)
+  dailyRepaymentAmount  Decimal? @db.Decimal(12, 2)
+  repaymentCreditBalance Decimal @default(0) @db.Decimal(12, 2)
+
+  requestedById String
+  requestedBy   User   @relation("LoanRequestedBy", fields: [requestedById], references: [id], onDelete: Restrict)
+  requestedAt   DateTime @default(now())
+  requestNote   String?
+
+  approvedById String?
+  approvedBy   User?   @relation("LoanApprovedBy", fields: [approvedById], references: [id], onDelete: Restrict)
+  approvedAt   DateTime?
+  repaymentStartDate DateTime? @db.Date
+  nextCoverageDate   DateTime? @db.Date
+  paidOffAt    DateTime?
+  rejectedAt   DateTime?
+  reviewNote   String?
+  disbursementMethod PayoutMethod?
+  disbursementNote   String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  repayments         LoanRepayment[]
+  repaymentAllocations LoanRepaymentAllocation[]
+  penalties          LoanPenalty[]
+  savingsApplications LoanSavingsApplication[]
+
+  @@index([customerProfileId, status])
+  @@index([status, requestedAt])
+  @@index([requestedById])
+  @@index([approvedById])
+  @@map("loans")
+}
+
+/// The portion of a physical Contribution that serviced a loan.
+model LoanRepayment {
+  id String @id @default(cuid())
+  loanId String
+  loan   Loan   @relation(fields: [loanId], references: [id], onDelete: Restrict)
+  contributionId String @unique
+  contribution   Contribution @relation(fields: [contributionId], references: [id], onDelete: Restrict)
+  amount          Decimal @db.Decimal(12, 2)
+  principalAmount Decimal @db.Decimal(12, 2)
+  penaltyAmount   Decimal @db.Decimal(12, 2)
+  principalRemaining Decimal @db.Decimal(12, 2)
+  penaltyRemaining   Decimal @db.Decimal(12, 2)
+  createdAt DateTime @default(now())
+
+  allocations LoanRepaymentAllocation[]
+
+  @@index([loanId, createdAt])
+  @@map("loan_repayments")
+}
+
+/// A fully funded expected loan-repayment day. Partial money remains as
+/// credit until it completes a full daily repayment amount.
+model LoanRepaymentAllocation {
+  id String @id @default(cuid())
+  loanId String
+  loan   Loan   @relation(fields: [loanId], references: [id], onDelete: Restrict)
+  loanRepaymentId String
+  loanRepayment   LoanRepayment @relation(fields: [loanRepaymentId], references: [id], onDelete: Restrict)
+  coverageDate DateTime @db.Date
+  amount       Decimal @db.Decimal(12, 2)
+  createdAt    DateTime @default(now())
+
+  @@unique([loanId, coverageDate])
+  @@index([loanRepaymentId])
+  @@index([coverageDate])
+  @@map("loan_repayment_allocations")
+}
+
+/// A fixed missed-repayment charge. The unique date constraint makes lazy
+/// synchronization safe to retry without charging twice.
+model LoanPenalty {
+  id String @id @default(cuid())
+  loanId String
+  loan   Loan   @relation(fields: [loanId], references: [id], onDelete: Restrict)
+  penaltyDate DateTime @db.Date
+  amount      Decimal @default(100) @db.Decimal(12, 2)
+  createdAt   DateTime @default(now())
+
+  @@unique([loanId, penaltyDate])
+  @@index([penaltyDate])
+  @@map("loan_penalties")
+}
+
+/// Immutable proof that an Admin explicitly used existing unpaid savings to
+/// reduce a newly granted loan. Month rows prevent the same savings being
+/// paid out later.
+model LoanSavingsApplication {
+  id String @id @default(cuid())
+  loanId String
+  loan   Loan   @relation(fields: [loanId], references: [id], onDelete: Restrict)
+  contributionPlanId String
+  contributionPlan   ContributionPlan @relation(fields: [contributionPlanId], references: [id], onDelete: Restrict)
+  amount Decimal @db.Decimal(12, 2)
+  appliedById String
+  appliedBy   User @relation(fields: [appliedById], references: [id], onDelete: Restrict)
+  createdAt DateTime @default(now())
+
+  months LoanSavingsApplicationMonth[]
+
+  @@index([loanId])
+  @@index([contributionPlanId])
+  @@index([appliedById])
+  @@map("loan_savings_applications")
+}
+
+model LoanSavingsApplicationMonth {
+  id String @id @default(cuid())
+  applicationId String
+  application   LoanSavingsApplication @relation(fields: [applicationId], references: [id], onDelete: Restrict)
+  monthStart DateTime @db.Date
+  amount     Decimal @db.Decimal(12, 2)
+  creditAmount Decimal @default(0) @db.Decimal(12, 2)
+  createdAt DateTime @default(now())
+
+  @@unique([applicationId, monthStart])
+  @@index([monthStart])
+  @@map("loan_savings_application_months")
 }
 
 /// An agent's End-of-Day cash reconciliation for one calendar day: what they

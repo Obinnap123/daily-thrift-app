@@ -21,6 +21,8 @@ import { listContributionsForCustomer } from "@/server/repositories/contribution
 import { countCustomerFinancialActivity } from "@/server/repositories/customer.repository";
 import { format } from "date-fns";
 import Link from "next/link";
+import { getLoanEligibility } from "@/server/services/loan.service";
+import { CustomerLoanPanel } from "@/components/loans/CustomerLoanPanel";
 
 const ADMIN_NAV_LINKS = [
   { href: "/admin", label: "Overview" },
@@ -44,13 +46,14 @@ export default async function AdminCustomerDetailPage({
     notFound();
   }
 
-  const [activeAgents, planWithProgress, payoutHistory, passbookRows, financialActivity] =
+  const [activeAgents, planWithProgress, payoutHistory, passbookRows, financialActivity, loanEligibility] =
     await Promise.all([
       listActiveAgents(),
       getActivePlanWithProgress(customer.id),
       listPayoutsForCustomer(customer.id),
       listContributionsForCustomer(customer.id),
       countCustomerFinancialActivity(customer.id),
+      getLoanEligibility(customer.id),
     ]);
   const availableAgentsForReassignment = activeAgents.filter(
     (agent) => agent.id !== customer.assignedAgentId
@@ -183,6 +186,34 @@ export default async function AdminCustomerDetailPage({
             </ol>
           </Card>
         </div>
+
+        <Card>
+          <CustomerLoanPanel
+            customerProfileId={customer.id}
+            isAdmin
+            eligible={loanEligibility.eligible}
+            lifetimeContributions={loanEligibility.lifetimeContributions}
+            minimumContributions={loanEligibility.minimumContributions}
+            availableSavings={loanEligibility.availableSavings}
+            latestRejectedLoan={loanEligibility.latestRejectedLoan ? {
+              id: loanEligibility.latestRejectedLoan.id,
+              requestedAmount: Number(loanEligibility.latestRejectedLoan.requestedAmount),
+              rejectedAt: loanEligibility.latestRejectedLoan.rejectedAt?.toISOString() ?? null,
+              reviewNote: loanEligibility.latestRejectedLoan.reviewNote,
+            } : null}
+            openLoan={loanEligibility.openLoan ? {
+              id: loanEligibility.openLoan.id,
+              status: loanEligibility.openLoan.status as "REQUESTED" | "ACTIVE",
+              requestedAmount: Number(loanEligibility.openLoan.requestedAmount),
+              principalOutstanding: Number(loanEligibility.openLoan.principalOutstanding),
+              penaltyOutstanding: loanEligibility.openLoan.projectedPenaltyOutstanding,
+              savingsApplied: Number(loanEligibility.openLoan.savingsApplied),
+              dailyRepaymentAmount: loanEligibility.openLoan.dailyRepaymentAmount ? Number(loanEligibility.openLoan.dailyRepaymentAmount) : null,
+              fundedDates: loanEligibility.openLoan.repaymentAllocations.map((row) => row.coverageDate.toISOString().slice(0, 10)),
+              penaltyDates: loanEligibility.openLoan.projectedPenaltyDates.map((date) => date.toISOString().slice(0, 10)),
+            } : null}
+          />
+        </Card>
 
         {/* Customer Tracking Dashboard: savings summary, progress bar,
             digital passbook / payment history, and Quick Record Payment. */}
