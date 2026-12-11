@@ -13,10 +13,8 @@ import {
   createAuditLog,
   type AuditActorContext,
 } from "@/server/services/audit.service";
-import {
-  buildPayoutMonthOptions,
-  calculatePayout,
-} from "@/lib/payout-selection";
+import { buildPayoutMonthOptions } from "@/lib/payout-selection";
+import { planSavingsPayout, remainingPaperCardBalance, roundMoney } from "@/lib/paper-card-savings";
 
 export async function recordPayout(
   input: RecordPayoutInput,
@@ -33,10 +31,7 @@ export async function recordPayout(
   const parsed = recordPayoutSchema.safeParse(input);
   if (!parsed.success) return fail("Please correct the highlighted fields.");
 
-  const { contributionPlanId, clientRequestId, mode, requestedMonths, payoutMethod, payoutDate, note } = parsed.data;
-  if (mode === "PARTIAL" && (!requestedMonths.length || new Set(requestedMonths.map((row) => row.month)).size !== requestedMonths.length)) {
-    return fail("Choose each payout month once and enter what the customer receives.");
-  }
+  const { contributionPlanId, clientRequestId, mode, requestedMonths, requestedPaperCardAmount, reviewedPayout, payoutMethod, payoutDate, note } = parsed.data;
   const closePeriod = mode === "FULL";
   const effectivePayoutDate = toDateOnly(payoutDate);
   if (effectivePayoutDate > today()) return fail("A payout cannot be dated in the future.");
@@ -70,7 +65,15 @@ export async function recordPayout(
         return { success: true as const, payout: previous, grossSavings: Number(previous.grossSavings), commissionAmount: Number(previous.commissionAmount), customerAmount: Number(previous.customerAmount) };
       }
 
-      const plan = await tx.contributionPlan.findUnique({ where: { id: contributionPlanId } });
+      const plan = await tx.contributionPlan.findUnique({
+        where: { id: contributionPlanId },
+        include: {
+          paperCardOpeningBalance: { select: { amount: true } },
+          payouts: { select: { paperCardAmount: true } },
+          loanSavingsApplications: { select: { paperCardAmount: true } },
+          customerProfile: { select: { assignedAgentId: true } },
+        },
+      });
       if (!plan) return { success: false as const, error: "Savings plan not found." };
       if (plan.status !== "ACTIVE") {
         return { success: false as const, error: plan.status === "PAID_OUT"
@@ -78,27 +81,28 @@ export async function recordPayout(
           : "This savings period is not available for payout." };
       }
 
-      const [allocations, monthlyRates, priorPayoutMonths, priorSavingsApplicationMonths, settings] = await Promise.all([
-        tx.contributionAllocation.findMany({
+      const allocations = await tx.contributionAllocation.findMany({
           where: { contributionPlanId },
           orderBy: { coverageDate: "asc" },
           select: { id: true, coverageDate: true, amount: true },
-        }),
-        tx.contributionMonthRate.findMany({ where: { contributionPlanId } }),
-        tx.payoutMonth.findMany({
+        });
+      const monthlyRates = await tx.contributionMonthRate.findMany({ where: { contributionPlanId } });
+      const priorPayoutMonths = await tx.payoutMonth.findMany({
           where: { payout: { contributionPlanId } },
           select: { monthStart: true, grossSavings: true, creditAmount: true, commissionAmount: true },
-        }),
-        tx.loanSavingsApplicationMonth.findMany({
+        });
+      const priorSavingsApplicationMonths = await tx.loanSavingsApplicationMonth.findMany({
           where: { application: { contributionPlanId } },
           select: { monthStart: true, amount: true, creditAmount: true },
-        }),
-        tx.businessSettings.upsert({
+        });
+      const settings = await tx.businessSettings.upsert({
           where: { id: "default" },
           create: { id: "default" },
           update: {},
-        }),
-      ]);
+        });
+      if (audit.actorRole === "AGENT" && (!settings.agentPayoutEnabled || plan.customerProfile.assignedAgentId !== processedById)) {
+        return { success: false as const, error: "You are not allowed to pay out this customer." };
+      }
 
       const availableMonths = buildPayoutMonthOptions({
         allocations,
@@ -109,19 +113,23 @@ export async function recordPayout(
         priorPayoutMonths,
         priorSavingsApplicationMonths,
       });
-      const selected = calculatePayout({ months: availableMonths, mode, requestedMonths, commissionDays: settings.commissionDays });
-      if (mode === "PARTIAL" && selected.breakdown.length !== requestedMonths.length) {
-        return { success: false as const, error: "One or more selected months no longer have an unpaid balance. Refresh and try again." };
+      const selected = planSavingsPayout({
+        months: availableMonths, mode, requestedMonths, commissionDays: settings.commissionDays,
+        fundedDays: allocations.length, minimumPayoutSlots: settings.minimumPayoutSlots,
+        paperCardBalance: remainingPaperCardBalance(plan),
+        requestedPaperCardAmount: requestedPaperCardAmount ?? 0,
+      });
+      if (selected.error) return { success: false as const, error: selected.error };
+      if (selected.paperCardAmount > 0 && effectivePayoutDate < plan.startDate) {
+        return { success: false as const, error: "A paper-card payout cannot be dated before the opening balance was recorded." };
       }
-      if (!selected.breakdown.length) return { success: false as const, error: "There is no savings balance available for payout." };
-      if (allocations.length < settings.minimumPayoutSlots) {
-        return { success: false as const, error: `At least ${settings.minimumPayoutSlots} fully funded days are required before payout.` };
-      }
-      if (selected.breakdown.some((month) => !Number.isFinite(month.customerAmount) || month.customerAmount <= 0 || month.customerAmount > month.maxCustomerAmount || month.remainingBalance < 0)) {
-        return { success: false as const, error: "Check each month’s amount. It must be more than zero and cannot exceed what the customer can receive after that month’s commission." };
-      }
-      if (mode === "PARTIAL" && selected.remainingBalance <= 0) {
-        return { success: false as const, error: "This would pay out all remaining savings. Choose Full payout to close the period." };
+      if ((plan.paperCardOpeningBalance && !reviewedPayout) || (reviewedPayout && (
+        reviewedPayout.paperCardAmount !== selected.paperCardAmount ||
+        reviewedPayout.customerAmount !== selected.customerAmount ||
+        reviewedPayout.commissionAmount !== roundMoney(selected.commissionAmount) ||
+        reviewedPayout.remainingBalance !== selected.remainingBalance
+      ))) {
+        return { success: false as const, error: "The payout has changed. Close and reopen the form to review the updated amounts." };
       }
       const lastCoveredDate = closePeriod ? allocations.at(-1)?.coverageDate ?? null : null;
       const creditConsumed = selected.breakdown.reduce((sum, month) => sum + month.creditConsumed, 0);
@@ -131,6 +139,7 @@ export async function recordPayout(
           customerProfileId: plan.customerProfileId,
           totalSavings: selected.grossSavings,
           grossSavings: selected.grossSavings,
+          paperCardAmount: selected.paperCardAmount,
           commissionAmount: selected.commissionAmount,
           customerAmount: selected.customerAmount,
           commissionDays: settings.commissionDays,
@@ -185,6 +194,7 @@ export async function recordPayout(
           scope: mode,
           selectedMonths: selected.breakdown.map((month) => month.key).join(","),
           grossSavings: selected.grossSavings,
+          paperCardAmount: selected.paperCardAmount,
           commissionAmount: selected.commissionAmount,
           customerAmount: selected.customerAmount,
           remainingBalance: selected.remainingBalance,

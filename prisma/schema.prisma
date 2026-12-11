@@ -374,12 +374,25 @@ model ContributionPlan {
   /// A period may now have several partial payouts. A FULL payout closes it.
   payouts Payout[]
   loanSavingsApplications LoanSavingsApplication[]
+  paperCardOpeningBalance PaperCardOpeningBalance?
 
   @@index([customerProfileId])
   @@index([status])
   // A raw partial unique index in migration 20260813120000 enforces at most
   // one ACTIVE row per customer while permitting unlimited historical rows.
   @@map("contribution_plans")
+}
+
+/// The verified amount brought into the first digital savings plan.
+/// No Contribution is created for this balance.
+model PaperCardOpeningBalance {
+  contributionPlanId String @id
+  contributionPlan ContributionPlan @relation(fields: [contributionPlanId], references: [id], onDelete: Restrict)
+  amount Decimal @db.Decimal(12, 2)
+  sourceReference String
+  createdAt DateTime @default(now())
+
+  @@map("paper_card_opening_balances")
 }
 
 /// One physical payment or missed-visit record. A customer may make several
@@ -630,6 +643,7 @@ model LoanSavingsApplication {
   contributionPlanId String
   contributionPlan   ContributionPlan @relation(fields: [contributionPlanId], references: [id], onDelete: Restrict)
   amount Decimal @db.Decimal(12, 2)
+  paperCardAmount Decimal @default(0) @db.Decimal(12, 2)
   appliedById String
   appliedBy   User @relation(fields: [appliedById], references: [id], onDelete: Restrict)
   createdAt DateTime @default(now())
@@ -729,6 +743,7 @@ model Payout {
 
   /// Immutable accounting snapshots used by dashboards and receipts.
   grossSavings       Decimal     @default(0) @db.Decimal(12, 2)
+  paperCardAmount    Decimal     @default(0) @db.Decimal(12, 2)
   commissionAmount   Decimal     @default(0) @db.Decimal(12, 2)
   customerAmount     Decimal     @default(0) @db.Decimal(12, 2)
   commissionDays     Int         @default(1)

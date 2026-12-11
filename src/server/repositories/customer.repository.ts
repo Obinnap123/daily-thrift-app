@@ -160,11 +160,12 @@ export async function findCustomerProfileWithUserId(customerProfileId: string) {
  * created but never actually used yet. See customer.service.ts#deleteCustomer.
  */
 export async function countCustomerFinancialActivity(customerProfileId: string) {
-  const [contributionCount, payoutCount] = await Promise.all([
+  const [contributionCount, payoutCount, openingBalanceCount] = await Promise.all([
     prisma.contribution.count({ where: { customerProfileId } }),
     prisma.payout.count({ where: { customerProfileId } }),
+    prisma.paperCardOpeningBalance.count({ where: { contributionPlan: { customerProfileId } } }),
   ]);
-  return { contributionCount, payoutCount };
+  return { contributionCount, payoutCount, openingBalanceCount };
 }
 
 /**

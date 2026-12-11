@@ -48,7 +48,7 @@ export default async function AgentPayoutsPage() {
             <>
               <div className="grid gap-3 p-3 md:hidden">
                 {plans.map((plan) => {
-                  const grossSavings = plan.payoutMonths.reduce((sum, month) => sum + month.grossSavings, 0);
+                  const grossSavings = plan.payoutMonths.reduce((sum, month) => sum + month.grossSavings, plan.paperCardBalance);
                   const fundedSlots = plan.payoutMonths.reduce((sum, month) => sum + month.fundedSlots, 0);
                   return (
                     <article key={plan.id} className="rounded-xl border border-line bg-surface p-4">
@@ -57,7 +57,7 @@ export default async function AgentPayoutsPage() {
                         <div><dt className="text-xs text-ink-subtle">Funded days</dt><dd className="mt-1 font-medium tabular-nums text-ink">{fundedSlots}</dd></div>
                         <div><dt className="text-xs text-ink-subtle">Gross savings</dt><dd className="mt-1 font-medium tabular-nums text-ink">₦{grossSavings.toLocaleString()}</dd></div>
                       </dl>
-                      <PayoutRow contributionPlanId={plan.id} customerName={plan.customerProfile.user.name} months={plan.payoutMonths} commissionDays={plan.commissionDays} receiptBasePath="/agent/payouts" />
+                      <PayoutRow contributionPlanId={plan.id} customerName={plan.customerProfile.user.name} months={plan.payoutMonths} paperCardBalance={plan.paperCardBalance} fundedDays={plan.fundedDays} minimumPayoutSlots={plan.minimumPayoutSlots} commissionDays={plan.commissionDays} receiptBasePath="/agent/payouts" />
                     </article>
                   );
                 })}
@@ -68,14 +68,14 @@ export default async function AgentPayoutsPage() {
                 </thead>
                 <tbody className="divide-y divide-line">
                   {plans.map((plan) => {
-                    const grossSavings = plan.payoutMonths.reduce((sum, month) => sum + month.grossSavings, 0);
+                    const grossSavings = plan.payoutMonths.reduce((sum, month) => sum + month.grossSavings, plan.paperCardBalance);
                     const fundedSlots = plan.payoutMonths.reduce((sum, month) => sum + month.fundedSlots, 0);
                     return (
                       <tr key={plan.id}>
                         <td className="px-4 py-3 font-medium text-ink">{plan.customerProfile.user.name}</td>
                         <td className="px-4 py-3 tabular-nums text-ink-muted">{fundedSlots}</td>
                         <td className="px-4 py-3 tabular-nums text-ink-muted">₦{grossSavings.toLocaleString()}</td>
-                        <td className="px-4 py-3"><PayoutRow contributionPlanId={plan.id} customerName={plan.customerProfile.user.name} months={plan.payoutMonths} commissionDays={plan.commissionDays} receiptBasePath="/agent/payouts" /></td>
+                        <td className="px-4 py-3"><PayoutRow contributionPlanId={plan.id} customerName={plan.customerProfile.user.name} months={plan.payoutMonths} paperCardBalance={plan.paperCardBalance} fundedDays={plan.fundedDays} minimumPayoutSlots={plan.minimumPayoutSlots} commissionDays={plan.commissionDays} receiptBasePath="/agent/payouts" /></td>
                       </tr>
                     );
                   })}

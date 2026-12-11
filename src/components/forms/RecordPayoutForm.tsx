@@ -12,23 +12,29 @@ import { Input } from "@/components/ui/Input";
 import { Select } from "@/components/ui/Select";
 import { Button } from "@/components/ui/Button";
 import { useToast } from "@/components/providers/ToastProvider";
-import { calculatePayout, type PayoutMonthOption } from "@/lib/payout-selection";
+import type { PayoutMonthOption } from "@/lib/payout-selection";
+import { appPayoutMaximum, planSavingsPayout, roundMoney } from "@/lib/paper-card-savings";
 import { dateKey, today } from "@/lib/date";
 
 interface Props {
   contributionPlanId: string;
   months: PayoutMonthOption[];
   commissionDays?: number;
+  paperCardBalance: number;
+  fundedDays: number;
+  minimumPayoutSlots: number;
   onSuccess?: (receiptNumber: string) => void;
 }
 
 const money = (amount: number) => `₦${amount.toLocaleString("en-NG", { maximumFractionDigits: 2 })}`;
 
-export function RecordPayoutForm({ contributionPlanId, months, commissionDays = 1, onSuccess }: Props) {
+export function RecordPayoutForm({ contributionPlanId, months, commissionDays = 1, paperCardBalance, fundedDays, minimumPayoutSlots, onSuccess }: Props) {
   const router = useRouter();
   const { showToast } = useToast();
   const [formError, setFormError] = useState<string | null>(null);
-  const canFullPayout = months.every((month) => month.grossSavings > (month.commissionCharged ? 0 : month.dailyAmount * commissionDays));
+  const payoutOptions = { months, commissionDays, paperCardBalance, fundedDays, minimumPayoutSlots };
+  const fullPayout = planSavingsPayout({ ...payoutOptions, mode: "FULL", requestedMonths: [], requestedPaperCardAmount: 0 });
+  const canFullPayout = !fullPayout.error;
   const { register, handleSubmit, control, setValue, formState: { errors, isSubmitting } } = useForm<z.input<typeof recordPayoutSchema>, unknown, RecordPayoutInput>({
     resolver: zodResolver(recordPayoutSchema),
     defaultValues: {
@@ -36,6 +42,7 @@ export function RecordPayoutForm({ contributionPlanId, months, commissionDays = 
       clientRequestId: "",
       mode: canFullPayout ? "FULL" : "PARTIAL",
       requestedMonths: [],
+      requestedPaperCardAmount: 0,
       payoutMethod: "CASH",
       payoutDate: dateKey(today()),
     },
@@ -45,16 +52,18 @@ export function RecordPayoutForm({ contributionPlanId, months, commissionDays = 
   }, [setValue]);
   const mode = useWatch({ control, name: "mode" }) ?? "FULL";
   const requestedMonths = useWatch({ control, name: "requestedMonths" }) ?? [];
+  const requestedPaperCardAmount = useWatch({ control, name: "requestedPaperCardAmount" }) ?? 0;
   const validRequests = requestedMonths.map((row) => ({ month: row.month, customerAmount: Number(row.customerAmount) || 0 }));
-  const summary = calculatePayout({ months, mode, requestedMonths: validRequests, commissionDays });
-  const hasCompleteAmounts = mode === "FULL" || (requestedMonths.length > 0 && validRequests.every((row) => {
-    const month = months.find((item) => item.key === row.month);
-    return !!month && row.customerAmount > 0 && row.customerAmount <= month.grossSavings - (month.commissionCharged ? 0 : month.dailyAmount * commissionDays);
-  }));
+  const summary = planSavingsPayout({ ...payoutOptions, mode, requestedMonths: validRequests, requestedPaperCardAmount });
+  const canChooseMonths = fundedDays >= minimumPayoutSlots && requestedPaperCardAmount === paperCardBalance;
+  const appWithdrawable = fundedDays >= minimumPayoutSlots
+    ? months.reduce((sum, month) => sum + Math.max(0, appPayoutMaximum(month, commissionDays)), 0)
+    : 0;
 
   function chooseMode(next: "FULL" | "PARTIAL") {
     setValue("mode", next, { shouldValidate: true });
     setValue("requestedMonths", [], { shouldValidate: true });
+    setValue("requestedPaperCardAmount", 0);
     setFormError(null);
   }
 
@@ -67,12 +76,19 @@ export function RecordPayoutForm({ contributionPlanId, months, commissionDays = 
 
   async function onSubmit(data: RecordPayoutInput) {
     setFormError(null);
-    const preview = calculatePayout({ months, mode: data.mode, requestedMonths: data.requestedMonths, commissionDays });
-    if (preview.breakdown.length === 0 || preview.breakdown.some((month) => month.customerAmount > month.maxCustomerAmount || month.customerAmount <= 0)) {
-      setFormError("Check the amount for each month. It must be greater than zero and no more than the maximum shown.");
+    const preview = planSavingsPayout({ ...payoutOptions, mode: data.mode, requestedMonths: data.requestedMonths, requestedPaperCardAmount: data.requestedPaperCardAmount ?? 0 });
+    if (preview.error) {
+      setFormError(preview.error);
       return;
     }
-    const result = await recordPayoutAction({ ...data, contributionPlanId });
+    const result = await recordPayoutAction({
+      ...data, contributionPlanId, reviewedPayout: {
+        paperCardAmount: preview.paperCardAmount,
+        customerAmount: preview.customerAmount,
+        commissionAmount: roundMoney(preview.commissionAmount),
+        remainingBalance: preview.remainingBalance,
+      },
+    });
     if (!result.success) {
       setFormError(result.message);
       showToast({ type: "error", message: result.message });
@@ -91,10 +107,17 @@ export function RecordPayoutForm({ contributionPlanId, months, commissionDays = 
   const untouchedBalance = untouchedMonths.reduce((sum, month) => sum + month.grossSavings, 0);
 
   return (
-    <form onSubmit={handleSubmit(onSubmit)} className="flex min-w-0 flex-col gap-5" noValidate>
+    <form onSubmit={handleSubmit(onSubmit, () => setFormError("Check the payout amount and details before recording."))} className="flex min-w-0 flex-col gap-5" noValidate>
       <input type="hidden" {...register("contributionPlanId")} />
       <input type="hidden" {...register("clientRequestId")} />
       <input type="hidden" {...register("mode")} />
+      {paperCardBalance > 0 && (
+        <div className="rounded-xl border border-line bg-surface-muted p-3 text-sm text-ink-muted">
+          <p>Total saved: <strong>{money(paperCardBalance + availableTotal)}</strong></p>
+          <p>Available to receive today: <strong>{money(roundMoney(paperCardBalance + appWithdrawable))}</strong></p>
+          <p className="mt-1 text-xs">Paper-card savings: {money(paperCardBalance)} · used first, with no commission.</p>
+        </div>
+      )}
 
       <fieldset className="space-y-2">
         <legend className="mb-2 text-sm font-semibold text-ink">What does the customer want to collect?</legend>
@@ -107,19 +130,27 @@ export function RecordPayoutForm({ contributionPlanId, months, commissionDays = 
           ))}
         </div>
         <p className="text-xs leading-relaxed text-ink-muted">{mode === "FULL"
-          ? "Pay all remaining savings and close this savings period. Each unpaid month has its own commission."
-          : "Choose one or more months, then enter the exact amount the customer receives from each month. The rest stays saved."}</p>
-        {!canFullPayout && <p className="text-xs text-warning">Full payout is unavailable until every unpaid month has enough savings to cover its commission.</p>}
+          ? "Pay all remaining savings and close this savings period. Commission applies only to app savings."
+          : paperCardBalance > 0 ? "Use the paper-card balance first. You can add eligible app savings after using all of it." : "Choose months and enter the exact amount the customer receives from each. The rest stays saved."}</p>
+        {!canFullPayout && <p className="text-xs text-warning">{fullPayout.error}</p>}
       </fieldset>
 
-      {mode === "PARTIAL" ? (
+      {mode === "PARTIAL" && paperCardBalance > 0 && (
+        <div className="space-y-2">
+          <Input label="Amount to receive from paper-card savings (₦)" type="number" min="0" max={paperCardBalance} step="0.01" inputMode="decimal"
+            error={errors.requestedPaperCardAmount?.message}
+            {...register("requestedPaperCardAmount", { valueAsNumber: true, onChange: () => setValue("requestedMonths", []) })} />
+          <Button type="button" variant="ghost" onClick={() => setValue("requestedPaperCardAmount", paperCardBalance)}>Use all {money(paperCardBalance)} from paper card</Button>
+        </div>
+      )}
+      {mode === "PARTIAL" && canChooseMonths && months.length > 0 ? (
         <fieldset className="space-y-3">
           <legend className="text-sm font-semibold text-ink">Choose months</legend>
           {months.map((month) => {
             const index = requestedMonths.findIndex((row) => row.month === month.key);
             const checked = index >= 0;
             const commission = month.commissionCharged ? 0 : month.dailyAmount * commissionDays;
-            const max = Math.round((month.grossSavings - commission) * 100) / 100;
+            const max = appPayoutMaximum(month, commissionDays);
             const enteredAmount = Number(requestedMonths[index]?.customerAmount);
             const amountError = checked && enteredAmount > max ? `Maximum customer amount for this month is ${money(max)}.` : errors.requestedMonths?.[index]?.customerAmount?.message;
             return (
@@ -146,23 +177,27 @@ export function RecordPayoutForm({ contributionPlanId, months, commissionDays = 
               </div>
             );
           })}
-          {requestedMonths.length === 0 && <p className="text-sm text-ink-muted">Select at least one month to continue.</p>}
+          {requestedMonths.length === 0 && paperCardBalance === 0 && <p className="text-sm text-ink-muted">Select at least one month to continue.</p>}
         </fieldset>
-      ) : (
+      ) : mode === "FULL" ? (
         <div className="rounded-xl border border-line bg-surface-muted p-3 text-sm text-ink-muted">
-          All {months.length} unpaid month{months.length === 1 ? "" : "s"} · {money(availableTotal)} total saved
+          {months.length > 0 ? `${months.length} unpaid app month${months.length === 1 ? "" : "s"} · ${money(availableTotal)} saved in the app` : "This payout uses only paper-card savings."}
         </div>
-      )}
+      ) : null}
 
-      {mode === "PARTIAL" && requestedMonths.length > 0 && !hasCompleteAmounts && (
-        <p className="rounded-xl border border-line bg-surface-muted p-3 text-sm text-ink-muted">Enter a valid amount for each selected month to see the payout summary.</p>
+      {mode === "PARTIAL" && (requestedMonths.length > 0 || requestedPaperCardAmount !== 0) && summary.error && (
+        <p className="rounded-xl border border-line bg-surface-muted p-3 text-sm text-ink-muted">{summary.error}</p>
       )}
-      {hasCompleteAmounts && (
+      {!summary.error && (
         <div className="rounded-xl border border-line bg-surface-muted p-4" aria-live="polite">
           <h3 className="text-sm font-semibold text-ink">Review this payout</h3>
           <dl className="mt-3 space-y-2 text-sm">
             <div className="flex justify-between gap-3 text-ink-muted"><dt>Savings used</dt><dd className="tabular-nums">{money(summary.grossSavings)}</dd></div>
-            <div className="flex justify-between gap-3 text-ink-muted"><dt>Commission ({summary.breakdown.length} month{summary.breakdown.length === 1 ? "" : "s"})</dt><dd className="tabular-nums">{money(summary.commissionAmount)}</dd></div>
+            {paperCardBalance > 0 && <>
+              <div className="flex justify-between gap-3 text-ink-muted"><dt>From paper card</dt><dd>{money(summary.paperCardAmount)}</dd></div>
+              <div className="flex justify-between gap-3 text-ink-muted"><dt>From app savings before commission</dt><dd>{money(roundMoney(summary.grossSavings - summary.paperCardAmount))}</dd></div>
+            </>}
+            <div className="flex justify-between gap-3 text-ink-muted"><dt>App savings commission</dt><dd className="tabular-nums">{money(summary.commissionAmount)}</dd></div>
             <div className="flex justify-between gap-3 border-t border-line pt-2 font-semibold text-ink"><dt>Customer receives</dt><dd className="tabular-nums">{money(summary.customerAmount)}</dd></div>
             {mode === "PARTIAL" && summary.breakdown.map((month) => (
               <div key={month.key} className="flex justify-between gap-3 text-ink-muted">
@@ -176,7 +211,7 @@ export function RecordPayoutForm({ contributionPlanId, months, commissionDays = 
                 <dd className="shrink-0 tabular-nums">{money(untouchedBalance)}</dd>
               </div>
             )}
-            <div className="flex justify-between gap-3 border-t border-line pt-2 font-semibold text-ink"><dt>Total still saved across all months</dt><dd className="shrink-0 tabular-nums">{money(summary.remainingBalance)}</dd></div>
+            <div className="flex justify-between gap-3 border-t border-line pt-2 font-semibold text-ink"><dt>Total still saved</dt><dd className="shrink-0 tabular-nums">{money(summary.remainingBalance)}</dd></div>
           </dl>
           {summary.breakdown.length > 1 && <p className="mt-2 text-xs text-ink-muted">Each month&apos;s commission is calculated separately. Previously collected commission is not charged again.</p>}
         </div>
@@ -191,7 +226,7 @@ export function RecordPayoutForm({ contributionPlanId, months, commissionDays = 
         This system does not send money. Confirm the cash was handed over or the bank transfer completed before recording this payout.
       </p>
       {formError && <p role="alert" className="rounded-xl border border-danger/30 bg-danger-soft p-3 text-sm text-danger">{formError}</p>}
-      <Button type="submit" isLoading={isSubmitting} className="w-full">
+      <Button type="submit" isLoading={isSubmitting} disabled={!!summary.error} className="w-full">
         {mode === "FULL" ? "Record full payout & close period" : "Record partial payout"}
       </Button>
     </form>

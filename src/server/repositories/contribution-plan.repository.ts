@@ -9,6 +9,7 @@
 import { prisma } from "@/lib/prisma";
 import { toDateOnly } from "@/lib/date";
 import { buildPayoutMonthOptions } from "@/lib/payout-selection";
+import { appPayoutMaximum, remainingPaperCardBalance } from "@/lib/paper-card-savings";
 
 /** The customer's current ACTIVE plan, if any — a customer has at most one. */
 export async function findActivePlanForCustomer(customerProfileId: string) {
@@ -102,8 +103,9 @@ export async function listPlansReadyForPayout(options?: {
         orderBy: { coverageDate: "asc" },
         select: { id: true, coverageDate: true, amount: true },
       },
-      payouts: { select: { months: { select: { monthStart: true, grossSavings: true, creditAmount: true, commissionAmount: true } } } },
-      loanSavingsApplications: { select: { months: { select: { monthStart: true, amount: true, creditAmount: true } } } },
+      paperCardOpeningBalance: { select: { amount: true } },
+      payouts: { select: { paperCardAmount: true, months: { select: { monthStart: true, grossSavings: true, creditAmount: true, commissionAmount: true } } } },
+      loanSavingsApplications: { select: { paperCardAmount: true, months: { select: { monthStart: true, amount: true, creditAmount: true } } } },
       monthlyRates: { orderBy: { monthStart: "asc" } },
     },
     orderBy: { updatedAt: "asc" },
@@ -112,6 +114,9 @@ export async function listPlansReadyForPayout(options?: {
   return plans
     .map((plan) => ({
       ...plan,
+      paperCardBalance: remainingPaperCardBalance(plan),
+      fundedDays: plan.allocations.length,
+      minimumPayoutSlots: settings.minimumPayoutSlots,
       payoutMonths: buildPayoutMonthOptions({
         allocations: plan.allocations,
         rates: plan.monthlyRates,
@@ -124,6 +129,6 @@ export async function listPlansReadyForPayout(options?: {
       commissionDays: settings.commissionDays,
     }))
     .filter((plan) => plan.customerProfile.loans.length === 0
-      && plan.allocations.length >= settings.minimumPayoutSlots
-      && plan.payoutMonths.some((month) => month.grossSavings > (month.commissionCharged ? 0 : month.dailyAmount * settings.commissionDays)));
+      && (plan.paperCardBalance > 0 || (plan.fundedDays >= settings.minimumPayoutSlots
+        && plan.payoutMonths.some((month) => appPayoutMaximum(month, settings.commissionDays) > 0))));
 }

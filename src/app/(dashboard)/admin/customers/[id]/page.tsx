@@ -59,7 +59,7 @@ export default async function AdminCustomerDetailPage({
     (agent) => agent.id !== customer.assignedAgentId
   );
   const canDelete =
-    financialActivity.contributionCount === 0 && financialActivity.payoutCount === 0;
+    financialActivity.contributionCount === 0 && financialActivity.payoutCount === 0 && financialActivity.openingBalanceCount === 0;
 
   return (
     <div className="flex min-h-screen flex-col">

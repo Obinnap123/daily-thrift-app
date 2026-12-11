@@ -137,6 +137,10 @@ export default async function CustomerDashboardPage() {
                 value={`₦${planWithProgress.progress.totalSaved.toLocaleString()}`}
                 tone="green"
               />
+              {planWithProgress.progress.paperCardBalance > 0 && <ProgressStat
+                label="Paper-card savings remaining"
+                value={`₦${planWithProgress.progress.paperCardBalance.toLocaleString()}`}
+              />}
               <ProgressStat label="Days paid" value={String(planWithProgress.progress.daysPaid)} />
               <ProgressStat
                 label="Days missed"
@@ -245,9 +249,14 @@ export default async function CustomerDashboardPage() {
                 <li key={payout.id} className="flex items-center justify-between py-2.5 text-sm">
                   <div>
                     <p className="font-medium text-gray-900">
-                      ₦{Number(payout.totalSavings).toLocaleString()} ·{" "}
+                      ₦{Number(payout.customerAmount).toLocaleString()} received ·{" "}
                       {payout.payoutMethod === "CASH" ? "Cash" : "Bank Transfer"}
                     </p>
+                    {Number(payout.paperCardAmount) > 0 && (
+                      <p className="text-xs text-ink-muted">
+                        ₦{Number(payout.paperCardAmount).toLocaleString()} from paper-card savings
+                      </p>
+                    )}
                     <p className="text-xs text-gray-500">
                       {format(payout.payoutDate, "dd MMM yyyy")} · Receipt {payout.receiptNumber}
                     </p>
