@@ -4,6 +4,38 @@ import { parseSessionSecurityClaims, isSessionSecurityStateCurrent } from "../sr
 import { navigationForPath } from "../src/components/layout/navigation";
 import { calculateContributionAllocation } from "../src/lib/contribution-allocation";
 import { sendAgentInvitationEmail } from "../src/server/services/email.service";
+import { planSavingsPayout, remainingPaperCardBalance } from "../src/lib/paper-card-savings";
+
+test("paper-card payouts use the card first and charge monthly commission only on app savings", () => {
+  const monthStart = new Date("2026-12-01T00:00:00Z");
+  const allocations = [1, 2, 3].map((day) => ({
+    id: String(day),
+    coverageDate: new Date(Date.UTC(2026, 11, day)),
+    amount: 2_000,
+  }));
+  const monthInput = { allocations, rates: [{ monthStart, dailyAmount: 2_000 }], planDailyAmount: 2_000, creditBalance: 0, nextCoverageDate: null };
+  const input = { months: buildPayoutMonthOptions(monthInput), paperCardBalance: 15_000, commissionDays: 1, fundedDays: 3, minimumPayoutSlots: 2 };
+  const partial = planSavingsPayout({ ...input, mode: "PARTIAL", requestedPaperCardAmount: 10_000, requestedMonths: [] });
+  assert.deepEqual([partial.error, partial.customerAmount, partial.commissionAmount, partial.remainingBalance], [null, 10_000, 0, 11_000]);
+  const full = planSavingsPayout({ ...input, mode: "FULL", requestedPaperCardAmount: 0, requestedMonths: [] });
+  assert.deepEqual([full.error, full.customerAmount, full.commissionAmount, full.remainingBalance], [null, 19_000, 2_000, 0]);
+  const requestedMonths = [{ month: "2026-12", customerAmount: 1_000 }];
+  assert.match(planSavingsPayout({ ...input, mode: "PARTIAL", requestedPaperCardAmount: 10_000, requestedMonths }).error ?? "", /paper-card balance before/);
+  const mixed = planSavingsPayout({ ...input, mode: "PARTIAL", requestedPaperCardAmount: 15_000, requestedMonths });
+  assert.deepEqual([mixed.error, mixed.customerAmount, mixed.commissionAmount, mixed.remainingBalance], [null, 16_000, 2_000, 3_000]);
+  const next = planSavingsPayout({
+    ...input, mode: "FULL", paperCardBalance: 0, requestedPaperCardAmount: 0, requestedMonths: [],
+    months: buildPayoutMonthOptions({ ...monthInput, priorPayoutMonths: [{ monthStart, grossSavings: 3_000, creditAmount: 0, commissionAmount: 2_000 }] }),
+  });
+  assert.deepEqual([next.error, next.customerAmount, next.commissionAmount], [null, 3_000, 0]);
+  assert.equal(remainingPaperCardBalance({ paperCardOpeningBalance: { amount: 15_000 }, payouts: [{ paperCardAmount: 10_000 }], loanSavingsApplications: [{ paperCardAmount: 1_000 }] }), 4_000);
+  const ineligible = { ...input, fundedDays: 1 };
+  assert.match(planSavingsPayout({ ...ineligible, mode: "FULL", requestedPaperCardAmount: 0, requestedMonths: [] }).error ?? "", /fully funded days/);
+  const cardOnly = planSavingsPayout({ ...ineligible, mode: "PARTIAL", requestedPaperCardAmount: 15_000, requestedMonths: [] });
+  assert.deepEqual([cardOnly.error, cardOnly.customerAmount, cardOnly.remainingBalance], [null, 15_000, 6_000]);
+  const noAppSavings = planSavingsPayout({ ...ineligible, months: [], fundedDays: 0, mode: "FULL", requestedPaperCardAmount: 0, requestedMonths: [] });
+  assert.deepEqual([noAppSavings.error, noAppSavings.customerAmount, noAppSavings.commissionAmount], [null, 15_000, 0]);
+});
 
 test("Super Admin sessions are valid only while the account role and version match", () => {
   const claims = parseSessionSecurityClaims({ id: "owner-1", role: "SUPER_ADMIN", sessionVersion: 4 });

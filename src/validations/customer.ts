@@ -37,6 +37,11 @@ export const registerCustomerSchema = z
     assignedAgentId: z.string().min(1, "Select an agent"),
     password: passwordField,
     confirmPassword: z.string(),
+    paperCard: z.object({
+      amount: z.number().nonnegative().max(100_000_000).multipleOf(0.01),
+      dailyAmount: z.number().positive().max(100_000_000).multipleOf(0.01),
+      sourceReference: z.string().trim().min(1).max(160),
+    }).optional(),
   })
   .refine((data) => data.password === data.confirmPassword, {
     message: "Passwords do not match",

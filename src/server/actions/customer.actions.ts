@@ -33,17 +33,22 @@ import type {
 } from "@/validations/customer";
 import { fail } from "@/lib/action-result";
 import { revalidatePath } from "next/cache";
-import { writeAuditLog } from "@/server/services/audit.service";
+import { getAuditRequestContext, writeAuditLog } from "@/server/services/audit.service";
 
 export async function registerCustomerAction(input: RegisterCustomerInput) {
   const user = await requireRole(["ADMIN", "AGENT"]);
+  if (user.role !== "ADMIN" && input.paperCard !== undefined) {
+    return fail("Only an Admin can bring over a paper-card balance.");
+  }
 
   // Enforce agent scoping server-side — never trust the client's
   // assignedAgentId if the caller is an Agent (see file header comment).
   const scopedInput: RegisterCustomerInput =
     user.role === "AGENT" ? { ...input, assignedAgentId: user.id } : input;
 
-  const result = await registerCustomer(scopedInput, user.id);
+  const result = await registerCustomer(scopedInput, user.id, input.paperCard
+    ? { actorId: user.id, actorRole: user.role, ...await getAuditRequestContext() }
+    : undefined);
   await writeAuditLog({ actorId: user.id, actorRole: user.role, action: "CUSTOMER_REGISTERED", outcome: result.success ? "SUCCESS" : "FAILURE", entityType: "CustomerProfile", summary: result.success ? `Customer ${input.fullName} registered.` : result.message });
 
   if (result.success) {

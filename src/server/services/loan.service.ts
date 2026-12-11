@@ -1,4 +1,5 @@
 import "server-only";
+import { remainingPaperCardBalance } from "@/lib/paper-card-savings";
 
 import type { Prisma } from "@/generated/prisma/client";
 import { addDaysToDate, today, toDateOnly } from "@/lib/date";
@@ -110,13 +111,15 @@ async function activePlanSavings(db: LoanSavingsReader, customerProfileId: strin
     include: {
       allocations: { orderBy: { coverageDate: "asc" }, select: { id: true, coverageDate: true, amount: true } },
       monthlyRates: true,
-      payouts: { select: { months: { select: { monthStart: true, grossSavings: true, creditAmount: true, commissionAmount: true } } } },
-      loanSavingsApplications: { select: { months: { select: { monthStart: true, amount: true, creditAmount: true } } } },
+      paperCardOpeningBalance: { select: { amount: true } },
+      payouts: { select: { paperCardAmount: true, months: { select: { monthStart: true, grossSavings: true, creditAmount: true, commissionAmount: true } } } },
+      loanSavingsApplications: { select: { paperCardAmount: true, months: { select: { monthStart: true, amount: true, creditAmount: true } } } },
     },
   });
-  if (!plan) return { plan: null, months: [] };
+  if (!plan) return { plan: null, months: [], paperCardBalance: 0 };
   return {
     plan,
+    paperCardBalance: remainingPaperCardBalance(plan),
     months: buildPayoutMonthOptions({
       allocations: plan.allocations,
       rates: plan.monthlyRates,
@@ -151,7 +154,7 @@ export async function getLoanEligibility(customerProfileId: string) {
     minimumContributions: LOAN_ELIGIBILITY_CONTRIBUTIONS,
     openLoan,
     latestRejectedLoan,
-    availableSavings: money(savings.months.reduce((sum, month) => sum + month.grossSavings, 0)),
+    availableSavings: money(savings.months.reduce((sum, month) => sum + month.grossSavings, savings.paperCardBalance)),
   };
 }
 
@@ -241,7 +244,7 @@ export async function grantLoan(
     }
 
     const savings = await activePlanSavings(tx, parsed.data.customerProfileId);
-    const availableSavings = money(savings.months.reduce((sum, month) => sum + month.grossSavings, 0));
+    const availableSavings = money(savings.months.reduce((sum, month) => sum + month.grossSavings, savings.paperCardBalance));
     const savingsToApply = money(parsed.data.savingsToApply);
     if (savingsToApply > parsed.data.amount) return fail("Savings applied cannot exceed the loan amount.");
     if (savingsToApply > availableSavings) return fail("The savings balance changed. Refresh and choose an amount within the current available savings.");
@@ -288,15 +291,17 @@ export async function grantLoan(
         });
 
     if (savingsToApply > 0 && savings.plan) {
+      const paperCardAmount = Math.min(savingsToApply, savings.paperCardBalance);
       const application = await tx.loanSavingsApplication.create({
         data: {
           loanId: loan.id,
           contributionPlanId: savings.plan.id,
           amount: savingsToApply,
+          paperCardAmount,
           appliedById: adminId,
         },
       });
-      let remaining = savingsToApply;
+      let remaining = money(savingsToApply - paperCardAmount);
       let creditConsumed = 0;
       for (const month of savings.months) {
         if (remaining <= 0) break;

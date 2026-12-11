@@ -28,6 +28,7 @@ export default async function AgentPayoutReceipt({ params }: { params: Promise<{
           <dl className="space-y-3 text-sm">
             <Row label="Customer" value={payout.customerProfile.user.name} />
             <Row label="Gross savings used" value={`₦${Number(payout.grossSavings).toLocaleString()}`} />
+            {Number(payout.paperCardAmount) > 0 && <Row label="From paper-card savings" value={`₦${Number(payout.paperCardAmount).toLocaleString()}`} />}
             <Row label="Company commission" value={`₦${Number(payout.commissionAmount).toLocaleString()}`} />
             <Row label="Customer received" value={`₦${Number(payout.customerAmount).toLocaleString()}`} />
             <Row label="Payout type" value={payout.scope === "PARTIAL" ? "Partial payout" : "Full payout"} />

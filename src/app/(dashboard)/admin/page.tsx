@@ -144,6 +144,9 @@ export default async function AdminDashboardPage() {
                     </span>
                   </div>
                   <PayoutRow
+                    paperCardBalance={plan.paperCardBalance}
+                    fundedDays={plan.fundedDays}
+                    minimumPayoutSlots={plan.minimumPayoutSlots}
                     contributionPlanId={plan.id}
                     customerName={plan.customerProfile.user.name}
                     months={plan.payoutMonths}

@@ -86,7 +86,7 @@ export default async function AdminPayoutsPage({ searchParams }: AdminPayoutsPag
                         <div><dt className="text-xs text-ink-subtle">Unpaid months</dt><dd className="mt-1 font-medium tabular-nums text-ink">{plan.payoutMonths.length}</dd></div>
                         <div><dt className="text-xs text-ink-subtle">Maturity date</dt><dd className="mt-1 font-medium text-ink">{format(plan.expectedMaturityDate, "dd MMM yyyy")}</dd></div>
                       </dl>
-                      <PayoutRow contributionPlanId={plan.id} customerName={plan.customerProfile.user.name} months={plan.payoutMonths} commissionDays={plan.commissionDays} />
+                      <PayoutRow contributionPlanId={plan.id} customerName={plan.customerProfile.user.name} months={plan.payoutMonths} paperCardBalance={plan.paperCardBalance} fundedDays={plan.fundedDays} minimumPayoutSlots={plan.minimumPayoutSlots} commissionDays={plan.commissionDays} />
                     </article>
                   );
                 })}
@@ -107,7 +107,7 @@ export default async function AdminPayoutsPage({ searchParams }: AdminPayoutsPag
                       <td className="px-4 py-3 tabular-nums text-ink-muted">{plan.payoutMonths.length}</td>
                       <td className="px-4 py-3 text-ink-muted">{format(plan.expectedMaturityDate, "dd MMM yyyy")}</td>
                       <td className="px-4 py-3">
-                        <PayoutRow contributionPlanId={plan.id} customerName={plan.customerProfile.user.name} months={plan.payoutMonths} commissionDays={plan.commissionDays} />
+                        <PayoutRow contributionPlanId={plan.id} customerName={plan.customerProfile.user.name} months={plan.payoutMonths} paperCardBalance={plan.paperCardBalance} fundedDays={plan.fundedDays} minimumPayoutSlots={plan.minimumPayoutSlots} commissionDays={plan.commissionDays} />
                       </td>
                     </tr>
                   ))}

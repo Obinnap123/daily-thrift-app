@@ -48,11 +48,13 @@ export function RegisterCustomerForm({
   const router = useRouter();
   const { showToast } = useToast();
   const [formError, setFormError] = useState<string | null>(null);
+  const [fromPaperCard, setFromPaperCard] = useState(false);
 
   const {
     register,
     handleSubmit,
     control,
+    unregister,
     setError,
     formState: { errors, isSubmitting },
   } = useForm<RegisterCustomerInput>({
@@ -62,6 +64,7 @@ export function RegisterCustomerForm({
     },
   });
   const phoneDigits = (useWatch({ control, name: "phone" }) ?? "").length;
+  const openingAmount = useWatch({ control, name: "paperCard.amount" });
 
   async function onSubmit(data: RegisterCustomerInput) {
     setFormError(null);
@@ -88,7 +91,18 @@ export function RegisterCustomerForm({
   }
 
   return (
-    <form onSubmit={handleSubmit(onSubmit)} className="flex flex-col gap-4" noValidate>
+    <form onSubmit={handleSubmit(onSubmit, () => setFormError("Check the highlighted fields before registering."))} className="flex flex-col gap-4" noValidate>
+      {agents && (
+        <Select id="customer-type" label="Customer type" value={fromPaperCard ? "paper" : "new"} onChange={(event) => {
+          const moving = event.target.value === "paper";
+          setFromPaperCard(moving);
+          setFormError(null);
+          if (!moving) unregister("paperCard");
+        }}>
+          <option value="new">New saver</option>
+          <option value="paper">Moving from a paper card</option>
+        </Select>
+      )}
       <Input
         label="Full name"
         autoComplete="name"
@@ -141,6 +155,19 @@ export function RegisterCustomerForm({
         // Agent context: assignedAgentId is fixed to the current agent and
         // not shown as an editable field.
         <input type="hidden" {...register("assignedAgentId")} />
+      )}
+
+      {fromPaperCard && (
+        <fieldset className="space-y-3 rounded-xl border border-line p-4">
+          <legend className="px-1 text-sm font-semibold text-ink">Paper-card savings</legend>
+          <p className="text-sm text-ink-muted">Use the confirmed balance still held on the card. It won&apos;t count as a new collection or fund any days.</p>
+          <Input label="Opening balance (₦)" type="number" min="0" step="0.01" inputMode="decimal" error={errors.paperCard?.amount?.message} {...register("paperCard.amount", { valueAsNumber: true })} />
+          <Input label="Agreed daily savings rate (₦)" type="number" min="0.01" step="0.01" inputMode="decimal" error={errors.paperCard?.dailyAmount?.message} {...register("paperCard.dailyAmount", { valueAsNumber: true })} />
+          <Input label="Source reference" placeholder="e.g. July workbook, tab 1, row 12" maxLength={160} error={errors.paperCard?.sourceReference?.message} {...register("paperCard.sourceReference")} />
+          {typeof openingAmount === "number" && Number.isFinite(openingAmount) && openingAmount >= 0 && (
+            <p className="text-sm font-semibold text-ink">Review before saving: ₦{openingAmount.toLocaleString("en-NG")} carried over.</p>
+          )}
+        </fieldset>
       )}
 
       <PasswordInput

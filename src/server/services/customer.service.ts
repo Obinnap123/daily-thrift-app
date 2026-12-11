@@ -36,6 +36,9 @@ import {
 } from "@/server/repositories/customer.repository";
 import { findAgentById } from "@/server/repositories/agent.repository";
 import { ok, fail, type ActionResult } from "@/lib/action-result";
+import { today } from "@/lib/date";
+import { calendarMonthStart } from "@/lib/payout-selection";
+import { createAuditLog, type AuditActorContext } from "@/server/services/audit.service";
 
 /**
  * Register a new customer.
@@ -46,14 +49,18 @@ import { ok, fail, type ActionResult } from "@/lib/action-result";
  */
 export async function registerCustomer(
   input: RegisterCustomerInput,
-  performedById: string
+  performedById: string,
+  audit?: AuditActorContext,
 ): Promise<ActionResult<{ userId: string; customerProfileId: string; customerCode: string }>> {
   const parsed = registerCustomerSchema.safeParse(input);
   if (!parsed.success) {
     return fail("Please correct the highlighted fields.");
   }
 
-  const { fullName, phone, customerNumber, assignedAgentId, password } = parsed.data;
+  const { fullName, phone, customerNumber, assignedAgentId, password, paperCard } = parsed.data;
+  if (paperCard && (audit?.actorRole !== "ADMIN" || audit.actorId !== performedById)) {
+    return fail("Only an Admin can bring over a paper-card balance.");
+  }
   const normalizedPhone = normalizePhone(phone);
 
   // Friendly duplicate checks up front (avoids a raw constraint-violation
@@ -129,6 +136,33 @@ export async function registerCustomer(
         note: "Initial registration",
       },
     });
+
+    if (paperCard && audit) {
+      const startDate = today();
+      const durationDays = 31;
+      const plan = await tx.contributionPlan.create({
+        data: {
+          customerProfileId: customerProfile.id,
+          dailyAmount: paperCard.dailyAmount,
+          durationDays,
+          startDate,
+          nextCoverageDate: startDate,
+          expectedMaturityDate: new Date(startDate.getTime() + durationDays * 86_400_000),
+          monthlyRates: { create: { monthStart: calendarMonthStart(startDate), dailyAmount: paperCard.dailyAmount } },
+          paperCardOpeningBalance: { create: { amount: paperCard.amount, sourceReference: paperCard.sourceReference } },
+        },
+      });
+      await createAuditLog(tx, {
+        actorId: audit.actorId,
+        actorRole: audit.actorRole,
+        action: "PAPER_CARD_OPENING_BALANCE_RECORDED",
+        outcome: "SUCCESS",
+        entityType: "CustomerProfile",
+        entityId: customerProfile.id,
+        summary: "Paper-card opening balance recorded at registration.",
+        metadata: { contributionPlanId: plan.id, amount: paperCard.amount, sourceReference: paperCard.sourceReference },
+      }, audit);
+    }
 
     return { userId: user.id, customerProfileId: customerProfile.id, customerCode };
   });
@@ -368,12 +402,12 @@ export async function deleteCustomer(
     return fail("Customer not found.");
   }
 
-  const { contributionCount, payoutCount } = await countCustomerFinancialActivity(
+  const { contributionCount, payoutCount, openingBalanceCount } = await countCustomerFinancialActivity(
     customerProfileId
   );
-  if (contributionCount > 0 || payoutCount > 0) {
+  if (contributionCount > 0 || payoutCount > 0 || openingBalanceCount > 0) {
     return fail(
-      "This customer has recorded payments or payouts and cannot be deleted. " +
+      "This customer has a paper-card record, payments, or payouts and cannot be deleted. " +
         "Deactivate the customer's agent instead if they need to be removed from " +
         "active collection, or contact support for a corrected record."
     );

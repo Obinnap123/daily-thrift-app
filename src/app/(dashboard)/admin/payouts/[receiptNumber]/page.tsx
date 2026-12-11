@@ -55,6 +55,7 @@ export default async function PayoutReceiptPage({
               <Row label="Customer" value={payout.customerProfile.user.name} />
               <Row label="Customer Code" value={payout.customerProfile.customerCode} mono />
               <Row label="Gross Savings" value={`₦${Number(payout.grossSavings).toLocaleString()}`} />
+              {Number(payout.paperCardAmount) > 0 && <Row label="From paper-card savings" value={`₦${Number(payout.paperCardAmount).toLocaleString()}`} />}
               <Row label="Company Commission" value={`₦${Number(payout.commissionAmount).toLocaleString()}`} />
               <Row label="Customer Received" value={`₦${Number(payout.customerAmount).toLocaleString()}`} />
               <Row label="Payout Type" value={payout.scope === "PARTIAL" ? "Partial payout" : "Full payout"} />

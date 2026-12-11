@@ -14,6 +14,7 @@
  * the customer/agent — it is NEVER used to gate payout eligibility.
  */
 import "server-only";
+import { remainingPaperCardBalance, roundMoney } from "@/lib/paper-card-savings";
 import { prisma } from "@/lib/prisma";
 import { resolvePlanDailyRate } from "@/lib/plan-daily-rate";
 import { toDateOnly, today } from "@/lib/date";
@@ -149,8 +150,9 @@ export async function getActivePlanWithProgress(customerProfileId: string) {
     include: {
       contributions: true,
       allocations: true,
-      payouts: { select: { grossSavings: true } },
-      loanSavingsApplications: { select: { amount: true } },
+      paperCardOpeningBalance: { select: { amount: true } },
+      payouts: { select: { grossSavings: true, paperCardAmount: true } },
+      loanSavingsApplications: { select: { amount: true, paperCardAmount: true } },
       monthlyRates: { select: { monthStart: true, dailyAmount: true } },
     },
   });
@@ -159,11 +161,12 @@ export async function getActivePlanWithProgress(customerProfileId: string) {
   const asOf = today();
   const progress = computePlanProgress(plan, plan.contributions);
   progress.daysPaid = plan.allocations.length;
-  progress.totalSaved = plan.contributions
+  const paperCardBalance = remainingPaperCardBalance(plan);
+  progress.totalSaved = roundMoney(Number(plan.paperCardOpeningBalance?.amount ?? 0) + plan.contributions
     .filter((contribution) => contribution.status === "COLLECTED")
     .reduce((sum, contribution) => sum + Number(contribution.savingsAmount ?? 0), 0)
     - plan.payouts.reduce((sum, payout) => sum + Number(payout.grossSavings), 0)
-    - plan.loanSavingsApplications.reduce((sum, application) => sum + Number(application.amount), 0);
+    - plan.loanSavingsApplications.reduce((sum, application) => sum + Number(application.amount), 0));
   const daysInCurrentSheet = progress.daysPaid % plan.durationDays;
   progress.daysRemaining = progress.daysPaid > 0 && daysInCurrentSheet === 0
     ? 0
@@ -179,5 +182,5 @@ export async function getActivePlanWithProgress(customerProfileId: string) {
     coverageDate: plan.nextCoverageDate ?? plan.startDate,
     monthlyRates: plan.monthlyRates,
   });
-  return { plan, progress, asOf, currentRate };
+  return { plan, progress: { ...progress, paperCardBalance }, asOf, currentRate };
 }

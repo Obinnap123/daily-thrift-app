@@ -17,10 +17,13 @@ interface PayoutRowProps {
   customerName: string;
   months: PayoutMonthOption[];
   commissionDays?: number;
+  paperCardBalance: number;
+  fundedDays: number;
+  minimumPayoutSlots: number;
   receiptBasePath?: string;
 }
 
-export function PayoutRow({ contributionPlanId, customerName, months, commissionDays = 1, receiptBasePath = "/admin/payouts" }: PayoutRowProps) {
+export function PayoutRow({ contributionPlanId, customerName, months, commissionDays = 1, paperCardBalance, fundedDays, minimumPayoutSlots, receiptBasePath = "/admin/payouts" }: PayoutRowProps) {
   const router = useRouter();
   const [isOpen, setIsOpen] = useState(false);
 
@@ -38,12 +41,15 @@ export function PayoutRow({ contributionPlanId, customerName, months, commission
         <div className="mb-5 border-b border-line pb-4">
           <p className="text-xs font-semibold uppercase tracking-[0.14em] text-ink-subtle">Customer</p>
           <p className="mt-1 text-lg font-semibold text-ink">{customerName}</p>
-          <p className="mt-1 text-sm text-ink-muted">Choose a full payout or select months and amounts for a partial payout.</p>
+          <p className="mt-1 text-sm text-ink-muted">Choose a full or partial payout and review what the customer receives.</p>
         </div>
         <RecordPayoutForm
           contributionPlanId={contributionPlanId}
           months={months}
           commissionDays={commissionDays}
+          paperCardBalance={paperCardBalance}
+          fundedDays={fundedDays}
+          minimumPayoutSlots={minimumPayoutSlots}
           onSuccess={(receiptNumber) => {
             router.push(`${receiptBasePath}/${receiptNumber}`);
           }}

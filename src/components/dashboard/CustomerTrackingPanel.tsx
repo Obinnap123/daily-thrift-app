@@ -49,6 +49,7 @@ interface CustomerTrackingPanelProps {
       daysMissed: number;
       daysRemaining: number;
       totalSaved: number;
+      paperCardBalance: number;
     };
   } | null;
   passbookRows: PassbookRow[];
@@ -101,6 +102,9 @@ export function CustomerTrackingPanel({
               <SummaryStat label="Days missed" value={String(planWithProgress.progress.daysMissed)} tone="red" />
               <SummaryStat label="Days remaining" value={String(planWithProgress.progress.daysRemaining)} />
             </div>
+            {planWithProgress.progress.paperCardBalance > 0 && <p className="text-sm text-ink-muted">
+              Includes ₦{planWithProgress.progress.paperCardBalance.toLocaleString()} carried over from the paper card.
+            </p>}
             <p className="text-xs text-gray-400">
               Reference maturity date: {format(planWithProgress.plan.expectedMaturityDate, "dd MMM yyyy")}
             </p>
